@@ -1,0 +1,81 @@
+# M0 真机验收清单
+
+目标机型：Android 14（API 34），有 Google 服务（ML Kit 中文 OCR 走打包模型，不依赖 GMS，但更稳）。
+每一项标 ✅ / ❌ / ⚠️（机型相关）并记下机型和 ROM。出现 ❌ 的项按「备注」里的回退方案处理。
+
+## A. 权限与原图引用（最关键）
+
+| # | 场景 | 期望 | 备注 |
+|---|---|---|---|
+| A1 | 安装后首次「添加照片」 | 弹出系统 Photo Picker，App 没有弹出任何权限对话框 | Android 13+ 原生 Picker，不需要 `READ_MEDIA_IMAGES` |
+| A2 | 一次选 100 张 | 全部进入图库，顶部显示「正在导入 n/100」 | `EXTRA_PICK_IMAGES_MAX` 被系统限制为 100；超过 100 张请分批 |
+| A3 | 选 2 张 → 杀进程 → 重新打开 → 打开详情看大图 | 大图仍能显示（不是缩略图回退） | 依赖 `takePersistableUriPermission`，Photo Picker 返回的 Intent 带 persistable 标志（AOSP `PickerResult` 已核实） |
+| A4 | **重启手机** → 打开 App → 看大图、OCR | 同 A3 | 这是 M0 的核心判定 |
+| A5 | 设置 → 原图读取授权 | 显示 `N / 512` | 系统上限 512，超出会静默淘汰最旧的。⇒ 不要一次添加超过 ~450 张；分批，必要时删旧 |
+| A6 | 用系统相册删除一张已添加的照片 → 打开琥珀 | 该条目角标「原图不可用」，详情显示缩略图 + 提示；标签/语义向量仍能搜到 | 懒检查：打开详情或刷新可用性时检测 |
+| A7 | 在琥珀里长按照片 → 移除 | 系统相册原图仍在；设置页授权计数减 1 | `releasePersistableUriPermission` |
+| A8 | 设置 → 改用文件选择器（SAF）→ 添加 | 弹出 DocumentsUI / 文件管理器；多选可用 | 适合云相册目录或 Picker 不可用的机型 |
+| A9 | SAF 路径重复 A3/A4 | 同 A3/A4 | ⚠️ 不同 ROM 的 DocumentsUI 行为可能不同，记录机型 |
+| A10 | 卸载重装 App | 图库为空，需要重新添加 | 所有 URI 授权随卸载释放，属预期 |
+
+## B. 解码与缩略图
+
+| # | 场景 | 期望 | 备注 |
+|---|---|---|---|
+| B1 | 添加竖拍照片（EXIF Orientation=6） | 网格与详情里方向正确 | API 28+ 走 `ImageDecoder` 自动应用 EXIF |
+| B2 | 添加 HEIC（iPhone 导出） | 可生成缩略图；详情大图可看 | HEIF 解码需 Android 9+；⚠️ EXIF via FileDescriptor 对 HEIC 的影响待验证 |
+| B3 | 添加大图（≥ 50 MP） | 不 OOM；缩略图 ≤ 640px | `ImageDecoder.setTargetSize` 直接按目标尺寸解码 |
+| B4 | 添加动图 WebP / GIF | 缩略图是第一帧，不崩溃 | `decodeBitmap` 返回首帧 |
+| B5 | 损坏文件 / 0 字节文件 | 导入报告标「失败」并给出原因，其他照片正常 | |
+| B6 | 无网络状态（飞行模式）添加照片 | 缩略图、探测、EXIF 都正常 | 这些不依赖网络 |
+
+## C. 本地索引（离线）
+
+| # | 场景 | 期望 | 备注 |
+|---|---|---|---|
+| C1 | 首次添加后（有网） | 顶部显示「下载 YOLO26n 模型 x%」，然后开始索引 | 模型来自 ultralytics 发布页（~10 MB int8 tflite）；下载失败会显示错误，可点「继续」重试 |
+| C2 | 飞行模式下添加（模型已下过） | 标签识别与 OCR 正常完成 | 两者都离线 |
+| C3 | 含猫/狗/车的照片 | 详情「识别到的物体」显示中文标签（猫、狗、汽车…）及置信度 | COCO 80 类 → 中文别名 |
+| C4 | 含大段中文文字的截图 | 详情「识别到的文字」显示全文 | ML Kit Chinese |
+| C5 | 索引中途按 Home 再回来 | 继续处理，不重复、不丢 | `pending/running` 状态在 DB |
+| C6 | 索引中途杀进程再打开 | 自动续跑（启动时 `bootstrap` 调 `runPendingWork`） | |
+| C7 | 搜索「猫」「guitar」「蛋糕」 | 命中对应照片，结果卡显示「标签：猫」 | 英文/中文别名都能命中 |
+| C8 | 搜索截图里出现过的词 | 命中，显示「文字：…片段…」 | OCR LIKE |
+| C9 | 搜索「猫」+ 日期「本月」 | 只返回本月拍摄的 | `COALESCE(taken_at, imported_at)` |
+| C10 | 详情 → 右上角「重新索引」 | 三阶段重跑 | |
+
+## D. 语义搜索（需要 PC）
+
+| # | 场景 | 期望 | 备注 |
+|---|---|---|---|
+| D1 | 设置 → 填 `http://<IP>:8000` + token → 保存并测试 | 绿色「在线 · chinese-clip-vit-base-patch16 · cuda/cpu · xx ms」 | 先在电脑 `server\start.ps1` |
+| D2 | 点「立即同步」 | 顶部进度「正在同步语义向量 n/m」；完成后角标消失 | 每批 8 张缩略图，原图不出手机 |
+| D3 | 切「语义」搜「去年夏天的海边」 | 返回相似度排序的结果，显示「相似度 xx%」 | 词向量由 PC 算，排序在手机 |
+| D4 | 电脑关机 → 语义搜索 | 明确提示「连不上 PC…本地搜索不受影响」；本地搜索照常 | 不阻塞 |
+| D5 | 改了 server 的 `AMBER_TOKEN` | 同步报「PC 拒绝了 token」 | |
+| D6 | 换了 PC 上的模型 | 同步时提示模型不一致 → 自动作废旧向量重算 | `embeddings.model` 一致性检查 |
+| D7 | 电脑没开时添加照片 | 角标「待同步语义向量」；电脑开机后打开 App 自动同步 | |
+
+## E. 隐私与安全
+
+| # | 场景 | 期望 |
+|---|---|---|
+| E1 | `adb shell dumpsys package io.github.kdouble14.amber \| grep permission` | 没有 `READ_MEDIA_IMAGES` / `READ_EXTERNAL_STORAGE` / `READ_MEDIA_VISUAL_USER_SELECTED` |
+| E2 | `adb shell ls files/` （App 私有目录） | 只有 `amber.db`、`library/thumbs/*.jpg`；`cache/amber-tmp/` 在退出详情后为空 |
+| E3 | 用抓包工具（如 HttpCanary）看手机流量 | 只与你的 PC 通信（`/health` `/embed/images` `/embed/text`），无其它上报 |
+| E4 | `adb backup` | `allowBackup=false`，拒绝备份 |
+
+## F. 性能 / 体积（记录数值即可）
+
+| # | 指标 | 目标 |
+|---|---|---|
+| F1 | 100 张照片：导入（缩略图+探测）耗时 | 记录 |
+| F2 | 100 张：YOLO + OCR 索引耗时 / 每张 | 记录；发热与耗电主观评价 |
+| F3 | APK 大小（debug / release） | 记录 |
+| F4 | 1,000 条向量语义搜索耗时 | 应在 100 ms 量级（纯 Dart 点积） |
+
+## 已知待验证项（来自源码调研，见 `docs/plan.md` 附录）
+
+- ⚠️ `ExifInterface(FileDescriptor)` 对 HEIC 的 `DateTimeOriginal` 读取 → B2 顺带验证详情里的拍摄时间
+- ⚠️ `EXTRA_PICK_IMAGES_IN_ORDER` / `EXTRA_PICK_IMAGES_LAUNCH_TAB` 为 `@FlaggedApi`，部分 ROM 可能忽略 → 不影响功能
+- ⚠️ Android 14「部分照片访问」（`READ_MEDIA_VISUAL_USER_SELECTED`）本项目**未采用**，因为它是权限请求；若 A5 的 512 上限成为实际瓶颈，再评估

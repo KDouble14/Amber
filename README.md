@@ -1,0 +1,120 @@
+# 琥珀 Amber
+
+> 把想留下的瞬间封进琥珀，之后一句话找回来。
+
+**琥珀**是一个 Android 14+ 的个人相册搜索 App（Flutter），只索引你**主动选中**的照片，不扫描整个相册、不复制原图、不申请全量相册权限。物体识别、中文文字识别和本地搜索全部在手机上离线完成；「一句话语义搜索」由你自己电脑上的 Chinese-CLIP 编码服务提供，电脑关机时本地搜索照常可用。
+
+- 仓库：<https://github.com/KDouble14/Amber>
+- 项目范围与设计依据：[`docs/plan.md`](docs/plan.md)（v0.2）
+- 真机验收清单：[`docs/m0-checklist.md`](docs/m0-checklist.md)
+
+## 它怎么工作
+
+```
+手机（琥珀 App）                                   你的电脑（server/，可选）
+┌──────────────────────────────────┐              ┌──────────────────────────┐
+│ 系统照片选择器 / SAF  ──选图──▶  content:// URI │              │ Chinese-CLIP (ViT-B/16)  │
+│   │ 持久化读权限（不复制原图）    │              │                          │
+│   ▼                              │   缩略图     │  POST /embed/images      │
+│ ≤640px 缩略图  ───────────────────┼─────────────▶│  POST /embed/text        │
+│   │                              │  HTTPS/HTTP  │  GET  /health            │
+│   ├─▶ YOLO26n 物体标签（离线）    │  + Bearer    │                          │
+│   ├─▶ ML Kit 中文 OCR（离线）     │  ◀───────────┤ 512 维 float16 向量        │
+│   ▼                              │              └──────────────────────────┘
+│ SQLite：media / objects / ocr / embeddings      │
+│   ▼                              │
+│ 搜索：标签 + 图片文字 + 日期（离线） │ 语义：词向量·图像向量 余弦 Top-N
+└──────────────────────────────────┘
+```
+
+| 能力 | 在哪跑 | 需要网络 | 说明 |
+|---|---|---|---|
+| 物体标签（猫、车、蛋糕…COCO 80 类） | 手机 · YOLO26n int8 tflite | 首次下载模型 | `ultralytics_yolo`，自动下载 |
+| 图片里的中文文字 | 手机 · ML Kit Chinese | 否 | 模型随 App 打包，不依赖 Google 服务 |
+| 本地搜索 | 手机 · SQLite | 否 | 中文别名映射（「猫」→ cat）、OCR 关键词、日期范围 |
+| 语义搜索 | 电脑编码 + 手机排序 | 同一局域网 | 图像向量存手机（float16，~1 KB/张），电脑关机只影响这一项 |
+
+**存储原则**：原图始终留在系统相册。琥珀只保存 `content://` 引用、一张 ≤640px JPEG 缩略图（`library/thumbs/`）和索引。看大图时在 `cache/amber-tmp/` 生成 ≤2048px 的一次性临时文件，关闭页面即删，启动时清空。原图被删除/授权失效时，条目标为「原图不可用」，缩略图与索引仍可用。
+
+## 仓库结构
+
+```
+amber/
+├─ app/                     Flutter 应用（Android）
+│  ├─ lib/
+│  │  ├─ core/              float16 向量编解码、余弦
+│  │  ├─ models/            MediaItem、搜索模型
+│  │  ├─ db/                SQLite schema + AmberDatabase（sqflite）
+│  │  ├─ services/          导入 / 索引流水线 / embedding 同步 / 搜索 / PC 客户端 / 设置
+│  │  ├─ providers/         Riverpod 状态层
+│  │  └─ ui/                图库 · 搜索 · 详情 · 设置 · 关于
+│  └─ android/app/src/main/kotlin/...
+│     └─ AmberMediaPlugin.kt   选择器、探测、EXIF、采样解码、SHA-256、URI 持久权限
+├─ server/                  FastAPI Chinese-CLIP 编码服务（Python 3.11–3.13）
+│  ├─ app.py  clip_service.py  config.py  download_model.py  start.ps1  README.md
+├─ scripts/setup-windows-toolchain.ps1   一键装 Flutter / Android SDK / JDK / Python（Windows）
+└─ docs/plan.md  docs/m0-checklist.md
+```
+
+## 快速开始
+
+### 0. 工具链（Windows）
+
+已有 Java 17 与 Python 3.12 的话可以跳过大部分。脚本幂等，缺什么装什么（默认到 `E:\flutter`、`E:\android-sdk`，可改参数）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup-windows-toolchain.ps1 -FlutterRoot E:\flutter -AndroidSdkRoot E:\android-sdk -JdkHome E:\java\java17 -PythonVersion 3.12 -AddToPath
+flutter doctor          # 期望：Android toolchain ✓（Visual Studio ✗ 可忽略，不做 Windows 桌面）
+```
+
+### 1. 构建 APK
+
+```powershell
+cd app
+flutter pub get
+flutter build apk --debug      # 或 --release（个人自用，release 用 debug 签名即可）
+# 产物：app\build\app\outputs\flutter-apk\app-release.apk
+```
+
+把 APK 传到手机安装（允许「安装未知来源应用」）。`applicationId = io.github.kdouble14.amber`。
+
+### 2. 手机上
+
+1. 图库 → **添加照片** → 系统照片选择器（Android 13+，每次最多 100 张；或设置里改用文件选择器）。
+2. 首次会自动下载 YOLO26n 模型（~10 MB），然后逐张做物体识别 + 中文 OCR；进度显示在图库顶部。
+3. **搜索** Tab：切「本地」输入「猫」「蛋糕」或截图里的文字，可叠加日期；切「语义」输入一句话（需要先完成第 3 步）。
+
+### 3. 电脑上的语义编码服务（可选）
+
+```powershell
+cd server
+.\start.ps1 -DownloadModel -PipIndex https://mirrors.aliyun.com/pypi/simple/
+# 建 .venv、装依赖、下模型（默认先 ModelScope 镜像、失败再试 HF，约 1.5 GB）、生成 .env 并启动
+```
+
+首次会提示「请先修改 AMBER_TOKEN」而退出：编辑 `server\.env` 里的 `AMBER_TOKEN`（随便一串长随机字符串），再运行 `.\start.ps1`。然后手机 **设置 → PC 服务** 填 `http://<电脑局域网IP>:8000` 和 token → **保存并测试连接** → **立即同步**。之后打开 App 会自动把新照片同步成向量。
+
+- 防火墙：首次启动 Windows 会询问，勾选「专用网络」；或手动 `New-NetFirewallRule -DisplayName "Amber CLIP" -Direction Inbound -Protocol TCP -LocalPort 8000 -Action Allow -Profile Private`
+- 不在同一局域网：两端装 [Tailscale](https://tailscale.com)，手机填电脑的 Tailscale IP（`100.x.x.x`）
+- GPU：默认 `cuda` 可用时用 CUDA，否则 CPU。GTX 1650 等 Turing 卡在 PyTorch 2.16 + cu132 下可用；若装不上 CUDA 版，见 `server/README.md` 的 cu126 回退方案。
+
+## 设计边界（来自 plan.md）
+
+- **不复制原图、不生成工作副本**；只有缩略图是长期文件，临时文件只在 `cache/amber-tmp/` 且用完即删。
+- **不要全量相册权限**：不声明 `READ_MEDIA_IMAGES`。只通过系统 Photo Picker / SAF 由用户逐批选中，拿到单条 `content://` URI 并 `takePersistableUriPermission`。
+  - 系统对每个 App 的**持久授权上限 512 条，超出会静默淘汰最旧的**（AOSP `UriGrantsManagerService.MAX_PERSISTED_URI_GRANTS`）。设置页显示当前用量；要管理上千张请分批添加、并在琥珀里删掉不用的条目（会释放授权）。
+  - Photo Picker 单次上限 100 张（Android 14 未放开，`MediaStore.PICK_IMAGES_MAX_LIMIT`）。
+- 离线优先；PC 不可达时语义搜索给出明确提示，本地搜索不受影响。
+- v1 只做照片，不做视频。
+
+## 真机验收
+
+见 [`docs/m0-checklist.md`](docs/m0-checklist.md)：持久 URI 重启后仍可读、Photo Picker vs SAF、OCR、YOLO 下载、删除原图后的表现等。
+
+## 开源许可
+
+- 琥珀本身：**GNU AGPL-3.0**（见 [`LICENSE`](LICENSE)）。- [Ultralytics YOLO](https://github.com/ultralytics/ultralytics)（YOLO26n 模型与 `ultralytics_yolo` 插件）：AGPL-3.0，个人自用免费；商用需 Ultralytics 企业许可。
+- [ML Kit 文字识别](https://developers.google.com/ml-kit/vision/text-recognition/v2/android)：Google API 服务条款；中文模型随 App 打包，运行不依赖 Google 服务。
+- [Chinese-CLIP](https://github.com/OFA-Sys/Chinese-CLIP)（OFA-Sys）：Apache-2.0。
+
+这是一个个人自用项目，按「现状」提供，不附任何担保。

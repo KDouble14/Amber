@@ -1,0 +1,17 @@
+# Amber PC 端编码服务依赖（Windows + Python 3.12 venv）
+#
+# torch：GTX 1650（Turing, sm_75）用默认 CUDA 轮子即可；无 NVIDIA 显卡/驱动时自动 CPU 兜底。
+# 若想装体积小得多的 CPU 版 torch：
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+#   pip install -r requirements.txt
+
+fastapi>=0.115
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9        # FastAPI 解析 multipart（/embed/images）必需
+pydantic>=2.9
+pydantic-settings>=2.4
+torch>=2.5
+transformers>=4.45
+safetensors>=0.4
+pillow>=10.0
+numpy>=1.26

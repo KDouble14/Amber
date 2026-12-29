@@ -1,0 +1,46 @@
+# ===== 通用 =====
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# ===== Flutter / Dart（app/）=====
+app/.dart_tool/
+app/.packages
+app/.pub/
+app/.pub-cache/
+app/.pub-cache.lock
+app/build/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/*.iml
+app/android/.gradle/
+app/android/.kotlin/
+app/android/local.properties
+app/android/**/gradle-wrapper.jar
+app/android/**/*.apk
+app/android/**/*.aab
+app/android/key.properties
+app/android/**/*.jks
+app/android/**/*.keystore
+app/coverage/
+app/doc/api/
+
+# ===== Python（server/）=====
+server/.venv/
+server/venv/
+server/__pycache__/
+server/**/__pycache__/
+*.py[cod]
+server/.env
+server/models/
+server/*.bin
+server/*.safetensors
+
+# ===== 调研/临时产物 =====
+*_research.md
+.claude/
+.cursor/

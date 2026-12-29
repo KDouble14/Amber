@@ -1,0 +1,45 @@
+name: amber
+description: "琥珀（Amber）—— 把想留下的照片收进琥珀，之后用一句话找回来。"
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.13.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # Flutter 3.47+ 起 Material 组件在 material_ui 包里（package:flutter/material.dart 已废弃）
+  material_ui: ^1.11.1
+
+  # 状态管理
+  flutter_riverpod: ^3.5.0
+
+  # 本地存储
+  sqflite: ^2.4.8
+  path: ^1.9.1
+  path_provider: ^2.1.7
+  shared_preferences: ^2.5.6
+
+  # 网络 / 工具
+  http: ^1.7.0
+  uuid: ^4.7.0
+  crypto: ^3.0.8
+  intl: ^0.20.3
+  collection: ^1.19.1
+
+  # 端上推理
+  ultralytics_yolo: ^0.9.9                       # YOLO26n 物体标签（AGPL-3.0，个人自用）
+  google_mlkit_text_recognition: ^1.0.3          # 中文 OCR（模型随 APK 打包，不依赖 GMS）
+
+  # 设置/关于页
+  package_info_plus: ^10.2.2
+  url_launcher: ^6.3.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
