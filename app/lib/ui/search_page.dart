@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/semantic_rank.dart';
 import '../models/search.dart';
 import '../providers/app_providers.dart';
 import 'detail_page.dart';
@@ -264,7 +265,7 @@ class _EmptyHint extends StatelessWidget {
     if (state.query.isEmpty && state.range == null) {
       text = semantic ? '用一句话描述画面，PC 上的 Chinese-CLIP 帮你找相似的照片' : '搜物体标签、图片里的文字或日期，完全离线';
     } else {
-      text = semantic ? '没有找到相似的照片' : '没有匹配的照片';
+      text = semantic ? '没有明显相似的照片，换个更具体的描述试试' : '没有匹配的照片';
     }
     final examples = state.query.isEmpty && state.range == null ? (semantic ? _semanticExamples : _localExamples) : const <String>[];
     return Center(
@@ -357,7 +358,11 @@ class _HitTile extends ConsumerWidget {
                             ),
                           ),
                           if (similarity != null)
-                            PillTag('相似度 ${(similarity * 100).toStringAsFixed(0)}%', pastel: Pastel.amber, dense: true),
+                            PillTag(
+                              SemanticRank.label(similarity),
+                              pastel: similarity >= SemanticRank.strongThreshold ? Pastel.amber : Pastel.peach,
+                              dense: true,
+                            ),
                         ],
                       ),
                       const SizedBox(height: 2),

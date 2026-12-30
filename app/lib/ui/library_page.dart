@@ -91,7 +91,8 @@ class LibraryPage extends ConsumerWidget {
 }
 
 /// 状态条：白色圆角卡片 + 粉彩图标块；同一段时间只显示最要紧的一件事。
-class _ProgressBanner extends ConsumerWidget {
+/// 导入成功只用 SnackBar 提示 2 秒；失败才显示需要手动关闭的卡片。
+class _ProgressBanner extends ConsumerStatefulWidget {
   const _ProgressBanner({
     required this.indexing,
     required this.sync,
@@ -105,16 +106,35 @@ class _ProgressBanner extends ConsumerWidget {
   final Future<void> Function() onRetryLocal;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_ProgressBanner> createState() => _ProgressBannerState();
+}
+
+class _ProgressBannerState extends ConsumerState<_ProgressBanner> {
+  ImportReport? _announced;
+
+  @override
+  Widget build(BuildContext context) {
     final importState = ref.watch(importProvider);
 
     if (importState.report != null && !importState.importing) {
       final r = importState.report!;
+      if (!r.hasFailure) {
+        // 成功：只弹 2 秒 SnackBar，然后清掉报告，不占页面
+        if (!identical(_announced, r)) {
+          _announced = r;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(r.summary()), duration: const Duration(seconds: 2)));
+            ref.read(importProvider.notifier).dismissReport();
+          });
+        }
+        return const SizedBox.shrink();
+      }
       return _Banner(
-        pastel: r.hasFailure ? Pastel.rose : Pastel.sage,
-        icon: r.hasFailure ? Icons.error_outline_rounded : Icons.check_rounded,
+        pastel: Pastel.rose,
+        icon: Icons.error_outline_rounded,
         title: r.summary(),
-        subtitle: [...r.warnings, if (r.errors.isNotEmpty) '点「详情」查看失败原因'].join('\n'),
+        subtitle: [...r.warnings, '点「详情」查看失败原因'].join('\n'),
         action: TextButton(
           onPressed: () => showDialog<void>(context: context, builder: (_) => _ImportReportDialog(report: r)),
           child: const Text('详情'),
@@ -130,6 +150,10 @@ class _ProgressBanner extends ConsumerWidget {
         progress: importState.fraction,
       );
     }
+    final indexing = widget.indexing;
+    final sync = widget.sync;
+    final counts = widget.counts;
+    final onRetryLocal = widget.onRetryLocal;
     if (indexing.running) {
       final pct = indexing.total > 0 ? indexing.done / indexing.total : null;
       return _Banner(

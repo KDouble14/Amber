@@ -73,6 +73,11 @@ powershell -ExecutionPolicy Bypass -File start.ps1 -DownloadModel -ModelSource m
 - 请求：`{"text": "夏天的海边"}`
 - 返回：`{"model":"...","dim":512,"vector":[512 floats]}`，已 L2 归一化
 
+### `GET /embed/neutral`
+
+- 返回：`{"model":"...","dim":512,"texts":[6 个中性提示词],"vectors":[[512 floats] × 6]}`，已 L2 归一化
+- 用途：手机端用每张图对这组词的平均相似度作为该图的"基线"，查询相似度扣掉基线后再判定相关性（见 [`docs/semantic-threshold.md`](../docs/semantic-threshold.md)）。只与模型有关，手机端每个模型只取一次。
+
 余弦相似度 = 点积。手机端只发缩略图和查询文字，不发原图。
 
 ## 5. 配置（`.env`）

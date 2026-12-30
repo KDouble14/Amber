@@ -28,7 +28,7 @@ from pydantic import BaseModel, Field
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from clip_service import BadImageError, ClipService, get_clip_service  # noqa: E402
+from clip_service import NEUTRAL_PROMPTS, BadImageError, ClipService, get_clip_service  # noqa: E402
 from config import get_settings  # noqa: E402
 
 log = logging.getLogger("amber.server")
@@ -170,6 +170,18 @@ async def embed_text(
     vector = await run_blocking(svc.embed_text, text)
     log.info("embed_text len=%d in %.0fms", len(text), (time.perf_counter() - t0) * 1000)
     return {"model": settings.model_name, "dim": len(vector), "vector": vector}
+
+
+@app.get("/embed/neutral")
+async def embed_neutral(_: None = Depends(require_token)) -> dict[str, Any]:
+    """中性提示词的文本向量：手机端用它给每张图扣掉"基线相似度"再判定相关性。"""
+    settings = get_settings()
+    svc = get_clip_service()
+    ensure_ready(svc)
+    t0 = time.perf_counter()
+    vectors = await run_blocking(svc.neutral_vectors)
+    log.info("embed_neutral n=%d in %.0fms", len(vectors), (time.perf_counter() - t0) * 1000)
+    return {"model": settings.model_name, "dim": len(vectors[0]), "texts": NEUTRAL_PROMPTS, "vectors": vectors}
 
 
 async def run_blocking(fn, *args):

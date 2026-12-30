@@ -157,5 +157,15 @@ class PcClient {
     return v.map((x) => (x as num).toDouble()).toList();
   }
 
+  /// GET /embed/neutral —— 中性提示词向量（用于扣除每张图的基线相似度）。
+  /// 旧版服务没有这个接口时会抛 [PcException]（404/405），调用方按"无校正"处理。
+  Future<List<List<double>>> neutralVectors() async {
+    final req = http.Request('GET', _uri('/embed/neutral'))..headers.addAll(_headers);
+    final res = await _send(req);
+    final j = await _json(res);
+    final vectors = (j['vectors'] as List?)?.cast<List>() ?? const [];
+    return vectors.map((v) => v.map((x) => (x as num).toDouble()).toList()).toList();
+  }
+
   void close() => _client.close();
 }

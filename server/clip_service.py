@@ -23,6 +23,11 @@ log = logging.getLogger("amber.clip")
 
 Image.MAX_IMAGE_PIXELS = 80_000_000  # 防止解压炸弹；正常照片远小于此
 
+# 中性提示词：用来估计"这张图对任何文字都有的基线相似度"。
+# 实测 Chinese-CLIP 的图文余弦并不校准——自然照片对什么文字都有 ~0.35，应用图标 ~0.32，
+# 胡乱的词也能拿到 0.39。手机端用 (查询相似度 − 对这组词的平均相似度) 做判定，见 app/lib/services/search_service.dart。
+NEUTRAL_PROMPTS = ["一张照片", "一张图片", "一个图标", "一张截图", "随便什么东西", "图片"]
+
 
 class ModelNotReadyError(RuntimeError):
     """模型还在加载。"""
@@ -64,6 +69,7 @@ class ClipService:
         self._dim: int | None = None
         self._loaded_at: float | None = None
         self._error: str | None = None
+        self._neutral: list[list[float]] | None = None
         self._torch_version = torch.__version__
         self._cuda_version = getattr(torch.version, "cuda", None)
 
@@ -183,6 +189,16 @@ class ClipService:
         with self._lock:
             feats = self._embed_texts_unlocked([text])
         return self._to_list(feats[0])
+
+    def neutral_vectors(self) -> list[list[float]]:
+        """[NEUTRAL_PROMPTS] 的文本向量（只与模型有关，加载后算一次缓存）。"""
+        self.load()
+        assert self._model is not None
+        with self._lock:
+            if self._neutral is None:
+                feats = self._embed_texts_unlocked(NEUTRAL_PROMPTS)
+                self._neutral = [self._to_list(f) for f in feats]
+            return self._neutral
 
     # -------------------------------------------------------------- internals
     def _embed_images_unlocked(self, images: list[Image.Image]) -> torch.Tensor:

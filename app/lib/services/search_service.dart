@@ -1,3 +1,6 @@
+import 'dart:typed_data';
+
+import '../core/semantic_rank.dart';
 import '../core/vector_codec.dart';
 import '../db/database.dart';
 import '../models/media_item.dart';
@@ -21,6 +24,26 @@ class SearchService {
   final AmberDatabase db;
   final Settings settings;
   final int snippetRadius;
+
+  /// 中性词向量只与模型有关，按模型名缓存一次（判定规则见 [SemanticRank]）。
+  static final Map<String, List<Float32List>> _neutralCache = {};
+
+  Future<List<Float32List>> _neutralFor(PcClient client, String model, int dim) async {
+    final cached = _neutralCache[model];
+    if (cached != null) return cached;
+    List<Float32List> vectors = const [];
+    try {
+      final raw = await client.neutralVectors();
+      vectors = [
+        for (final v in raw)
+          if (v.length == dim) Float32List.fromList(v),
+      ];
+    } on PcException {
+      // 旧版服务没有该接口：不校正，只靠阈值（会偏松）
+    }
+    _neutralCache[model] = vectors;
+    return vectors;
+  }
 
   /// 本地搜索：不依赖 PC。
   Future<List<SearchHit>> localSearch(LocalQuery q) async {
@@ -117,19 +140,19 @@ class SearchService {
         throw SearchException('本地还没有图像向量：请先在 PC 开机时打开琥珀做一次同步。', code: 'no_embeddings');
       }
       final q = l2Normalize(await client.embedText(text));
-      final scored = <(String mediaId, double score)>[];
+      // 中性词向量：每张图对它们的平均相似度就是这张图的"基线"，扣掉后再判定相关性
+      final neutral = await _neutralFor(client, model, q.length);
+      final vectors = <(String, Float32List)>[];
       for (final r in rows) {
         final blob = r['vector'];
         final dim = (r['dim'] as num?)?.toInt() ?? q.length;
         try {
-          final v = decodeVector(blob, dim);
-          scored.add((r['media_id']! as String, cosine(q, v)));
+          vectors.add((r['media_id']! as String, decodeVector(blob, dim)));
         } on FormatException {
           // 坏向量跳过
         }
       }
-      scored.sort((a, b) => b.$2.compareTo(a.$2));
-      final top = scored.take(settings.semanticTopN).toList();
+      final top = SemanticRank.rank(vectors, q, neutral).take(settings.semanticTopN).toList();
       final items = {for (final m in await db.allMedia()) m.id: m};
       final hits = <SearchHit>[];
       for (final (id, score) in top) {
