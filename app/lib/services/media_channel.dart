@@ -208,6 +208,17 @@ class MediaChannel {
 
   /// 清空一次性缓存（方案要求：处理结束 / 启动时清理，不把 cache 当图库）。
   static Future<void> clearTempDir(Directory cache) async {
+    // 旧版本把详情大图写在 cache 根目录（view_<uuid>.jpg），进程被杀时会残留；一并清掉
+    await for (final e in cache.list()) {
+      final name = e.path.split(Platform.pathSeparator).last;
+      if (e is File && (name.startsWith('view_') || name.startsWith('ocr_'))) {
+        try {
+          e.deleteSync();
+        } on FileSystemException {
+          // 下次再清
+        }
+      }
+    }
     final d = Directory('${cache.path}${Platform.pathSeparator}amber-tmp');
     if (!d.existsSync()) return;
     await for (final e in d.list()) {

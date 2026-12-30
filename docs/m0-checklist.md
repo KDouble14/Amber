@@ -79,3 +79,23 @@
 - ⚠️ `ExifInterface(FileDescriptor)` 对 HEIC 的 `DateTimeOriginal` 读取 → B2 顺带验证详情里的拍摄时间
 - ⚠️ `EXTRA_PICK_IMAGES_IN_ORDER` / `EXTRA_PICK_IMAGES_LAUNCH_TAB` 为 `@FlaggedApi`，部分 ROM 可能忽略 → 不影响功能
 - ⚠️ Android 14「部分照片访问」（`READ_MEDIA_VISUAL_USER_SELECTED`）本项目**未采用**，因为它是权限请求；若 A5 的 512 上限成为实际瓶颈，再评估
+- ⚠️ ML Kit 文字识别 SDK 自带 `com.google.android.datatransport.events` 本地事件库（私有目录 `databases/` 下可见）。模型是打包的、推理离线；但带 Google 服务的手机上 SDK 可能上报匿名使用指标 → E3 抓包确认，不接受的话换 PaddleOCR / ML Kit 的替代方案
+
+## 模拟器预验收记录（雷电 9 · Android 9 / API 28 · x86_64，2026-12-30）
+
+真机之前先在模拟器上过了一遍，以下为已验证项（真机仍需重跑，尤其是 A3/A4/A5）：
+
+| 项 | 结果 | 备注 |
+| --- | --- | --- |
+| A8 | ✅ | Android 9 无 Photo Picker，走 SAF（DocumentsUI），`content://com.android.providers.media.documents/...`，持久化成功 |
+| B6 | ✅ | 144×144 / 小图解码正常；大图 / HEIC 待真机 |
+| C1/C2 | ✅ | YOLO26n 下载 + CPU（XNNPACK）推理正常；**GPU（OpenGL）delegate 在模拟器上会让整个 App ANR**，已默认关 GPU |
+| C4 | ✅ | ML Kit 中文 OCR 用打包模型（`com.google.mlkit.dynamite.text.chinese` 本地版本），无需 Google 服务 |
+| C6 | ✅ | 修复了「进程被杀后条目卡在 running 永不再处理」：启动时 `resetStaleRunning()` |
+| D1 | ✅ | `在线 · chinese-clip-vit-base-patch16 · cpu · 26 ms`（填宿主机局域网 IP；`adb reverse` + 127.0.0.1 也可） |
+| D2 | ✅ | 3 张 → 「上次同步：刚刚」，图库角标消失 |
+| D3 | ✅ | 语义搜索返回「相似度 44% / 43% / 42%」排序结果 |
+| E1 | ✅ | 声明权限仅 `INTERNET`（已移除 ultralytics_yolo 合并进来的 CAMERA / ACCESS_NETWORK_STATE 与 camera uses-feature） |
+| E2 | ✅ | 私有目录 `files/amber.db`、`files/library/thumbs/*.jpg`；详情大图临时文件改到 `cache/amber-tmp/`，启动清空兜底 |
+
+模拟器上发现并修掉的 bug：SQL 列名插值错误（导入直接失败）、YOLO GPU delegate 死循环（ANR）、`running` 状态残留、临时文件落在 `cache/` 根目录。

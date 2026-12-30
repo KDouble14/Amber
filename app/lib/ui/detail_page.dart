@@ -71,7 +71,9 @@ class _DetailPageState extends ConsumerState<DetailPage> {
       });
       try {
         final cache = await ref.read(cacheDirProvider.future);
-        final tmp = '${cache.path}${Platform.pathSeparator}view_${again.id}.jpg';
+        // 放在 amber-tmp/ 里：进程被杀来不及 dispose 时，下次启动 clearTempDir 会兜底清掉
+        final tmpDir = await MediaChannel.tempDir(cache);
+        final tmp = '${tmpDir.path}${Platform.pathSeparator}view_${again.id}.jpg';
         await channel.decodeSampled(again.uri, tmp, maxEdge: 2048, quality: 92);
         if (!mounted) return;
         setState(() {

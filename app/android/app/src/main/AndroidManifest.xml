@@ -1,9 +1,17 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- 只为连用户自己的 PC（局域网 / Tailscale）做语义编码；不上传到任何第三方云 -->
     <uses-permission android:name="android.permission.INTERNET"/>
 
     <!-- 不申请 READ_MEDIA_IMAGES / READ_EXTERNAL_STORAGE：
          照片只通过系统 Photo Picker / SAF 由用户明确选中，拿到的是单条 content URI -->
+
+    <!-- ultralytics_yolo 为它的实时相机预览声明了 CAMERA（以及 media3 的 ACCESS_NETWORK_STATE）；
+         琥珀只对用户选中的静态图跑 YOLO，不需要相机。这里显式移除，别让一个相册 App 带着相机权限 -->
+    <uses-permission android:name="android.permission.CAMERA" tools:node="remove"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove"/>
+    <uses-feature android:name="android.hardware.camera" tools:node="remove"/>
+    <uses-feature android:name="android.hardware.camera.autofocus" tools:node="remove"/>
 
     <!-- PC 服务是 http://<局域网IP>:8000（个人自用，局域网/Tailscale 内），需要允许明文 HTTP -->
     <application

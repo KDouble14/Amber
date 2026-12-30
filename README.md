@@ -98,6 +98,14 @@ cd server
 - 不在同一局域网：两端装 [Tailscale](https://tailscale.com)，手机填电脑的 Tailscale IP（`100.x.x.x`）
 - GPU：默认 `cuda` 可用时用 CUDA，否则 CPU。GTX 1650 等 Turing 卡在 PyTorch 2.16 + cu132 下可用；若装不上 CUDA 版，见 `server/README.md` 的 cu126 回退方案。
 
+### 在模拟器上试（雷电 9 等）
+
+```powershell
+adb install -r app\build\app\outputs\flutter-apk\app-debug.apk   # 雷电开着 adb 时设备名一般是 emulator-5554
+```
+
+模拟器里选图走的是 SAF 文件选择器（Android 9 没有 Photo Picker），选共享文件夹里的图即可。PC 地址**填电脑的局域网 IP**（`ipconfig` 里的 IPv4，例如 `http://192.168.110.26:8000`），雷电的 NAT 能直接访问宿主机；也可以 `adb reverse tcp:8000 tcp:8000` 后填 `http://127.0.0.1:8000`。已在雷电 9（Android 9 / x86_64）上验证完整链路：导入 → YOLO（CPU）→ ML Kit 中文 OCR（打包模型，无需 Google 服务）→ PC 同步向量 → 语义搜索。
+
 ## 设计边界（来自 plan.md）
 
 - **不复制原图、不生成工作副本**；只有缩略图是长期文件，临时文件只在 `cache/amber-tmp/` 且用完即删。
