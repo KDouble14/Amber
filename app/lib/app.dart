@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'providers/app_providers.dart';
 import 'ui/shell.dart';
+import 'ui/theme.dart';
 
 class AmberApp extends ConsumerStatefulWidget {
   const AmberApp({super.key});
@@ -28,25 +29,10 @@ class _AmberAppState extends ConsumerState<AmberApp> {
     return MaterialApp(
       title: '琥珀',
       debugShowCheckedModeBanner: false,
-      theme: _buildTheme(Brightness.light),
-      darkTheme: _buildTheme(Brightness.dark),
+      theme: buildAmberTheme(Brightness.light),
+      darkTheme: buildAmberTheme(Brightness.dark),
       themeMode: ThemeMode.system,
       home: const HomeShell(),
     );
   }
-}
-
-ThemeData _buildTheme(Brightness brightness) {
-  final scheme = ColorScheme.fromSeed(
-    seedColor: const Color(0xFFB7791F), // 琥珀色
-    brightness: brightness,
-  );
-  return ThemeData(
-    useMaterial3: true,
-    colorScheme: scheme,
-    appBarTheme: AppBarTheme(centerTitle: false, elevation: 0),
-    cardTheme: CardThemeData(elevation: 0, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
-    chipTheme: ChipThemeData(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
-    navigationBarTheme: const NavigationBarThemeData(labelBehavior: NavigationDestinationLabelBehavior.alwaysShow),
-  );
 }

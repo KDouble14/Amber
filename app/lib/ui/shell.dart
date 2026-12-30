@@ -30,11 +30,11 @@ class HomeShell extends ConsumerWidget {
         destinations: [
           const NavigationDestination(
             icon: Icon(Icons.photo_library_outlined),
-            selectedIcon: Icon(Icons.photo_library),
+            selectedIcon: Icon(Icons.photo_library_rounded),
             label: '图库',
           ),
           const NavigationDestination(
-            icon: Icon(Icons.search),
+            icon: Icon(Icons.search_rounded),
             label: '搜索',
           ),
           NavigationDestination(
@@ -43,7 +43,7 @@ class HomeShell extends ConsumerWidget {
               smallSize: 8,
               child: const Icon(Icons.settings_outlined),
             ),
-            selectedIcon: const Icon(Icons.settings),
+            selectedIcon: const Icon(Icons.settings_rounded),
             label: '设置',
           ),
         ],
