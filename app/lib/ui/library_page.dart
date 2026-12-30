@@ -112,7 +112,7 @@ class _ProgressBanner extends ConsumerWidget {
         icon: Icons.auto_awesome_outlined,
         title: indexing.modelDownloading
             ? '首次运行：下载 YOLO26n 模型 ${(indexing.modelProgress * 100).toStringAsFixed(0)}%'
-            : '正在索引 ${indexing.done}${indexing.total > 0 ? '/$indexing.total' : ''} · ${indexing.stage == 'yolo' ? '识别物体' : '识别文字'}',
+            : '正在索引 ${indexing.done}${indexing.total > 0 ? '/${indexing.total}' : ''} · ${indexing.stage == 'yolo' ? '识别物体' : '识别文字'}',
         subtitle: indexing.currentName,
         progress: indexing.modelDownloading ? indexing.modelProgress : pct,
       );

@@ -1,3 +1,4 @@
+import 'dart:developer' as dev;
 import 'dart:async';
 import 'dart:typed_data';
 
@@ -53,10 +54,33 @@ class YoloService {
       final yolo = _yolo ??= YOLO(modelPath: modelId, task: YOLOTask.detect, useGpu: useGpu);
       final ok = await yolo.loadModel();
       if (!ok) throw YoloException('model load returned false (disposed or canceled)');
-    } on YOLOException catch (e) {
+    } on YoloException catch (e) {
+      if (useGpu) return _retryOnCpu(e.message);
       throw YoloException(e.message);
     } on Exception catch (e) {
+      if (useGpu) return _retryOnCpu(e.toString());
       throw YoloException(e.toString());
+    }
+  }
+
+  /// GPU delegate 在模拟器 / 部分机型上不可用：换 CPU 再试一次。
+  Future<void> _retryOnCpu(String reason) async {
+    dev.log('YOLO GPU delegate unavailable ($reason), retrying on CPU', name: 'amber.yolo');
+    try {
+      await _yolo?.dispose();
+    } on Exception {
+      // ignore
+    }
+    _yolo = null;
+    final yolo = YOLO(modelPath: modelId, task: YOLOTask.detect, useGpu: false);
+    _yolo = yolo;
+    try {
+      final ok = await yolo.loadModel();
+      if (!ok) throw YoloException('model load returned false (CPU)');
+    } on YoloException catch (e) {
+      throw YoloException('${e.message}（GPU 不可用：$reason）');
+    } on Exception catch (e) {
+      throw YoloException('$e（GPU 不可用：$reason）');
     }
   }
 

@@ -96,11 +96,11 @@ CREATE INDEX idx_embeddings_model ON embeddings(model);
   }
 
   Future<void> updateMedia(MediaItem item) async {
-    await _db.update('media', item.toColumnMap(), where: '$Schema.colId = ?', whereArgs: [item.id]);
+    await _db.update('media', item.toColumnMap(), where: '${Schema.colId} = ?', whereArgs: [item.id]);
   }
 
   Future<void> updateMediaFields(String id, Map<String, Object?> fields) async {
-    await _db.update('media', fields, where: '$Schema.colId = ?', whereArgs: [id]);
+    await _db.update('media', fields, where: '${Schema.colId} = ?', whereArgs: [id]);
   }
 
   Future<List<MediaItem>> allMedia({int? limit, int? offset}) async {
@@ -114,18 +114,18 @@ CREATE INDEX idx_embeddings_model ON embeddings(model);
   }
 
   Future<MediaItem?> mediaById(String id) async {
-    final rows = await _db.query('media', where: '$Schema.colId = ?', whereArgs: [id], limit: 1);
+    final rows = await _db.query('media', where: '${Schema.colId} = ?', whereArgs: [id], limit: 1);
     if (rows.isEmpty) return null;
     return MediaItem.fromMap(rows.first);
   }
 
   Future<MediaItem?> findBySha256(String sha) async {
-    final rows = await _db.query('media', where: '$Schema.colSha256 = ?', whereArgs: [sha], limit: 1);
+    final rows = await _db.query('media', where: '${Schema.colSha256} = ?', whereArgs: [sha], limit: 1);
     return rows.isEmpty ? null : MediaItem.fromMap(rows.first);
   }
 
   Future<MediaItem?> findByUri(String uri) async {
-    final rows = await _db.query('media', where: '$Schema.colUri = ?', whereArgs: [uri], limit: 1);
+    final rows = await _db.query('media', where: '${Schema.colUri} = ?', whereArgs: [uri], limit: 1);
     return rows.isEmpty ? null : MediaItem.fromMap(rows.first);
   }
 
@@ -186,7 +186,7 @@ CREATE INDEX idx_embeddings_model ON embeddings(model);
       await txn.delete('objects', where: 'media_id = ?', whereArgs: [id]);
       await txn.delete('ocr', where: 'media_id = ?', whereArgs: [id]);
       await txn.delete('embeddings', where: 'media_id = ?', whereArgs: [id]);
-      await txn.delete('media', where: '$Schema.colId = ?', whereArgs: [id]);
+      await txn.delete('media', where: '${Schema.colId} = ?', whereArgs: [id]);
     });
   }
 
