@@ -314,7 +314,7 @@ ThemeData buildAmberTheme(Brightness brightness) {
       textStyle: WidgetStatePropertyAll(text.bodyLarge),
       hintStyle: WidgetStatePropertyAll(text.bodyLarge?.copyWith(color: dark ? const Color(0xFF6F6B75) : AmberColors.ink3)),
       shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.circular(999))),
-      padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 18, vertical: 12)),
+      padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 16, vertical: 10)),
     ),
     segmentedButtonTheme: SegmentedButtonThemeData(
       style: SegmentedButton.styleFrom(

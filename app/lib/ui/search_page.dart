@@ -26,92 +26,59 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final state = ref.watch(searchProvider);
     final settings = ref.watch(settingsProvider).value;
     final hasPc = settings?.hasPcConfig ?? false;
     final semantic = state.mode == SearchMode.semantic;
 
+    // 不要页头：搜索框直接贴着状态栏下面，把纵向空间都留给结果
     return Scaffold(
-      appBar: AppBar(title: const Text('搜索')),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SearchBar(
-                  controller: _controller,
-                  hintText: semantic ? '一句话描述：去年夏天的海边、生日蛋糕…' : '猫、蛋糕、红绿灯、截图里的文字…',
-                  leading: const Icon(Icons.search_rounded),
-                  trailing: [
-                    if (_controller.text.isNotEmpty)
-                      IconButton(
-                        icon: const Icon(Icons.close_rounded),
-                        onPressed: () {
-                          _controller.clear();
-                          setState(() {});
-                          ref.read(searchProvider.notifier).run('');
-                        },
-                      ),
-                  ],
-                  onChanged: (_) => setState(() {}),
-                  onSubmitted: (q) => ref.read(searchProvider.notifier).run(q),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    _ModeChip(
-                      label: '本地',
-                      icon: Icons.phone_android_rounded,
-                      selected: !semantic,
-                      onTap: () => ref.read(searchProvider.notifier).setMode(SearchMode.local),
-                    ),
-                    const SizedBox(width: 8),
-                    _ModeChip(
-                      label: '语义',
-                      icon: Icons.auto_awesome_rounded,
-                      selected: semantic,
-                      onTap: () => ref.read(searchProvider.notifier).setMode(SearchMode.semantic),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: semantic && !hasPc
-                          ? InkWell(
-                              borderRadius: BorderRadius.circular(8),
-                              onTap: () => ref.read(shellIndexProvider.notifier).set(2),
-                              child: Text('先去设置里填 PC 服务 →', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurface, decoration: TextDecoration.underline)),
-                            )
-                          : Text(
-                              semantic ? '电脑开机、同一网络即可用' : '离线可用 · 物体 / 文字 / 日期',
-                              style: theme.textTheme.bodySmall,
-                            ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                _DateChips(state: state),
-              ],
-            ),
-          ),
-          if (state.loading) const LinearProgressIndicator(minHeight: 2),
-          Expanded(
-            child: state.error != null
-                ? _ErrorBox(message: state.error!, hintResync: state.noEmbeddingsHint)
-                : state.hits.isEmpty && !state.loading
-                    ? _EmptyHint(state: state, onExample: (q) {
-                        _controller.text = q;
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
+              child: SearchBar(
+                controller: _controller,
+                constraints: const BoxConstraints.tightFor(height: 46),
+                hintText: semantic ? '一句话描述：去年夏天的海边、生日蛋糕…' : '猫、蛋糕、红绿灯、截图里的文字…',
+                leading: const Icon(Icons.search_rounded, size: 22),
+                trailing: [
+                  if (_controller.text.isNotEmpty)
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.close_rounded, size: 20),
+                      onPressed: () {
+                        _controller.clear();
                         setState(() {});
-                        ref.read(searchProvider.notifier).run(q);
-                      })
-                    : ListView.builder(
-                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
-                        itemCount: state.hits.length,
-                        itemBuilder: (_, i) => _HitTile(hit: state.hits[i]),
-                      ),
-          ),
-        ],
+                        ref.read(searchProvider.notifier).run('');
+                      },
+                    ),
+                ],
+                onChanged: (_) => setState(() {}),
+                onSubmitted: (q) => ref.read(searchProvider.notifier).run(q),
+              ),
+            ),
+            _FilterRow(state: state, hasPc: hasPc, semantic: semantic),
+            if (state.loading) const LinearProgressIndicator(minHeight: 2),
+            Expanded(
+              child: state.error != null
+                  ? _ErrorBox(message: state.error!, hintResync: state.noEmbeddingsHint)
+                  : state.hits.isEmpty && !state.loading
+                      ? _EmptyHint(state: state, onExample: (q) {
+                          _controller.text = q;
+                          setState(() {});
+                          ref.read(searchProvider.notifier).run(q);
+                        })
+                      : ListView.builder(
+                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 100),
+                          itemCount: state.hits.length,
+                          itemBuilder: (_, i) => _HitTile(hit: state.hits[i]),
+                        ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -135,7 +102,7 @@ class _ModeChip extends StatelessWidget {
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
         curve: Curves.easeOut,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
         decoration: BoxDecoration(color: selected ? p.tint : theme.colorScheme.surface, borderRadius: BorderRadius.circular(999)),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -156,9 +123,12 @@ class _ModeChip extends StatelessWidget {
   }
 }
 
-class _DateChips extends ConsumerWidget {
-  const _DateChips({required this.state});
+/// 一行筛选：[本地][语义] | [不限][今天][本月][今年][自定义…] （语义未配置 PC 时末尾多一个「去配置」）
+class _FilterRow extends ConsumerWidget {
+  const _FilterRow({required this.state, required this.hasPc, required this.semantic});
   final SearchState state;
+  final bool hasPc;
+  final bool semantic;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -173,7 +143,7 @@ class _DateChips extends ConsumerWidget {
           selected: selected,
           showCheckmark: false,
           visualDensity: VisualDensity.compact,
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
           labelStyle: TextStyle(
             fontSize: 13,
             fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
@@ -183,10 +153,34 @@ class _DateChips extends ConsumerWidget {
         );
 
     return SizedBox(
-      height: 34,
+      height: 38,
       child: ListView(
         scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
         children: [
+          _ModeChip(
+            label: '本地',
+            icon: Icons.phone_android_rounded,
+            selected: !semantic,
+            onTap: () => ref.read(searchProvider.notifier).setMode(SearchMode.local),
+          ),
+          const SizedBox(width: 8),
+          _ModeChip(
+            label: '语义',
+            icon: Icons.auto_awesome_rounded,
+            selected: semantic,
+            onTap: () => ref.read(searchProvider.notifier).setMode(SearchMode.semantic),
+          ),
+          if (semantic && !hasPc) ...[
+            const SizedBox(width: 8),
+            ActionChip(
+              avatar: const Icon(Icons.settings_outlined, size: 15),
+              label: const Text('去配置 PC 服务'),
+              visualDensity: VisualDensity.compact,
+              onPressed: () => ref.read(shellIndexProvider.notifier).set(2),
+            ),
+          ],
+          const SizedBox(width: 14),
           chip('不限', state.range == null, () => ref.read(searchProvider.notifier).setRange(null)),
           const SizedBox(width: 8),
           chip('今天', isToday, () => ref.read(searchProvider.notifier).setRange(DateRange.day(now))),

@@ -26,19 +26,8 @@ class LibraryPage extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        toolbarHeight: 72,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text('琥珀', style: theme.textTheme.headlineMedium),
-            const SizedBox(height: 2),
-            Text(
-              total == 0 ? '把想留下的瞬间封进来' : '$total 张照片 · 全部留在本机',
-              style: theme.textTheme.bodySmall,
-            ),
-          ],
-        ),
+        toolbarHeight: 56,
+        title: Text(total == 0 ? '' : '$total 张照片', style: theme.textTheme.titleMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
         actions: [
           IconButton(
             tooltip: '关于',
@@ -78,12 +67,12 @@ class LibraryPage extends ConsumerWidget {
                     ),
                   ),
                   SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 120),
+                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 120),
                     sliver: SliverGrid(
-                      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                        maxCrossAxisExtent: 200,
-                        mainAxisSpacing: 8,
-                        crossAxisSpacing: 8,
+                      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 3,
+                        mainAxisSpacing: 6,
+                        crossAxisSpacing: 6,
                       ),
                       delegate: SliverChildBuilderDelegate(
                         (context, i) => _ThumbTile(item: items[i]),
@@ -337,7 +326,7 @@ class _ThumbTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final cs = Theme.of(context).colorScheme;
     Widget tile = ClipRRect(
-      borderRadius: BorderRadius.circular(16),
+      borderRadius: BorderRadius.circular(12),
       child: Image(
         image: thumbProvider(item),
         fit: BoxFit.cover,
