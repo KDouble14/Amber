@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../core/query_expand.dart';
 import '../core/semantic_rank.dart';
 import '../core/vector_codec.dart';
 import '../db/database.dart';
@@ -139,20 +140,29 @@ class SearchService {
       if (rows.isEmpty) {
         throw SearchException('本地还没有图像向量：请先在 PC 开机时打开琥珀做一次同步。', code: 'no_embeddings');
       }
-      final q = l2Normalize(await client.embedText(text));
+      // 同一查询的各变体：原词 + 同义词，每个再套服务端模板；对每张图取最大校正分
+      final queries = <Float32List>[];
+      var dim = 0;
+      for (final term in QueryExpand.expand(text)) {
+        for (final v in await client.embedTextEnsemble(term)) {
+          if (dim == 0) dim = v.length;
+          if (v.length == dim) queries.add(l2Normalize(v));
+        }
+      }
+      if (queries.isEmpty) throw SearchException('PC 返回的查询向量不可用。', code: 'protocol');
       // 中性词向量：每张图对它们的平均相似度就是这张图的"基线"，扣掉后再判定相关性
-      final neutral = await _neutralFor(client, model, q.length);
+      final neutral = await _neutralFor(client, model, dim);
       final vectors = <(String, Float32List)>[];
       for (final r in rows) {
         final blob = r['vector'];
-        final dim = (r['dim'] as num?)?.toInt() ?? q.length;
         try {
-          vectors.add((r['media_id']! as String, decodeVector(blob, dim)));
+          final v = decodeVector(blob, (r['dim'] as num?)?.toInt() ?? dim);
+          if (v.length == dim) vectors.add((r['media_id']! as String, v));
         } on FormatException {
           // 坏向量跳过
         }
       }
-      final top = SemanticRank.rank(vectors, q, neutral).take(settings.semanticTopN).toList();
+      final top = SemanticRank.rank(vectors, queries, neutral).take(settings.semanticTopN).toList();
       final items = {for (final m in await db.allMedia()) m.id: m};
       final hits = <SearchHit>[];
       for (final (id, score) in top) {

@@ -28,6 +28,10 @@ Image.MAX_IMAGE_PIXELS = 80_000_000  # 防止解压炸弹；正常照片远小�
 # 胡乱的词也能拿到 0.39。手机端用 (查询相似度 − 对这组词的平均相似度) 做判定，见 app/lib/services/search_service.dart。
 NEUTRAL_PROMPTS = ["一张照片", "一张图片", "一个图标", "一张截图", "随便什么东西", "图片"]
 
+# 查询模板：CLIP 对短词/泛词不敏感（"粉色" 实测校正分 +0.001），套上 "一张…的图片" 后能拉到 +0.078，
+# 而负例在同一模板下仍 ≤ +0.030。手机端对两种模板取最大值。见 docs/semantic-threshold.md。
+TEXT_TEMPLATES = ["{q}", "一张{q}的图片"]
+
 
 class ModelNotReadyError(RuntimeError):
     """模型还在加载。"""
@@ -189,6 +193,14 @@ class ClipService:
         with self._lock:
             feats = self._embed_texts_unlocked([text])
         return self._to_list(feats[0])
+
+    def embed_text_ensemble(self, text: str) -> list[list[float]]:
+        """同一查询套 [TEXT_TEMPLATES] 各编一遍；第一个就是裸查询。"""
+        self.load()
+        assert self._model is not None
+        with self._lock:
+            feats = self._embed_texts_unlocked([t.format(q=text) for t in TEXT_TEMPLATES])
+        return [self._to_list(f) for f in feats]
 
     def neutral_vectors(self) -> list[list[float]]:
         """[NEUTRAL_PROMPTS] 的文本向量（只与模型有关，加载后算一次缓存）。"""

@@ -71,7 +71,8 @@ powershell -ExecutionPolicy Bypass -File start.ps1 -DownloadModel -ModelSource m
 ### `POST /embed/text`  （`application/json`）
 
 - 请求：`{"text": "夏天的海边"}`
-- 返回：`{"model":"...","dim":512,"vector":[512 floats]}`，已 L2 归一化
+- 返回：`{"model":"...","dim":512,"vector":[512 floats],"vectors":[[512 floats] × 2],"templates":["{q}","一张{q}的图片"]}`，已 L2 归一化
+- `vector` = 裸查询（兼容旧客户端）；`vectors` = 同一查询套 `TEXT_TEMPLATES` 各编一遍，手机端对每张图取最大值（短词如「粉色」靠模板才有响应）
 
 ### `GET /embed/neutral`
 

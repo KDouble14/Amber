@@ -145,16 +145,24 @@ class PcClient {
     return vectors.map((v) => v.map((x) => (x as num).toDouble()).toList()).toList();
   }
 
-  /// POST /embed/text —— 中文查询向量。
-  Future<List<double>> embedText(String text) async {
+  /// POST /embed/text —— 中文查询向量（裸查询）。
+  Future<List<double>> embedText(String text) async => (await embedTextEnsemble(text)).first;
+
+  /// POST /embed/text —— 同一查询套服务端模板各编一遍（第一个是裸查询），供取最大值。
+  /// 旧版服务只返回单个 vector 时，列表里就只有它。
+  Future<List<List<double>>> embedTextEnsemble(String text) async {
     final req = http.Request('POST', _uri('/embed/text'))
       ..headers.addAll({..._headers, 'Content-Type': 'application/json; charset=utf-8'})
       ..body = jsonEncode({'text': text});
     final res = await _send(req);
     final j = await _json(res);
+    final many = (j['vectors'] as List?)?.cast<List>();
+    if (many != null && many.isNotEmpty) {
+      return many.map((v) => v.map((x) => (x as num).toDouble()).toList()).toList();
+    }
     final v = j['vector'] as List?;
     if (v == null) throw PcException('protocol', 'PC 返回缺少 vector 字段');
-    return v.map((x) => (x as num).toDouble()).toList();
+    return [v.map((x) => (x as num).toDouble()).toList()];
   }
 
   /// GET /embed/neutral —— 中性提示词向量（用于扣除每张图的基线相似度）。

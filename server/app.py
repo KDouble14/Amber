@@ -28,7 +28,7 @@ from pydantic import BaseModel, Field
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from clip_service import NEUTRAL_PROMPTS, BadImageError, ClipService, get_clip_service  # noqa: E402
+from clip_service import NEUTRAL_PROMPTS, TEXT_TEMPLATES, BadImageError, ClipService, get_clip_service  # noqa: E402
 from config import get_settings  # noqa: E402
 
 log = logging.getLogger("amber.server")
@@ -167,9 +167,16 @@ async def embed_text(
     svc = get_clip_service()
     ensure_ready(svc)
     t0 = time.perf_counter()
-    vector = await run_blocking(svc.embed_text, text)
+    vectors = await run_blocking(svc.embed_text_ensemble, text)
     log.info("embed_text len=%d in %.0fms", len(text), (time.perf_counter() - t0) * 1000)
-    return {"model": settings.model_name, "dim": len(vector), "vector": vector}
+    # vector = 裸查询（兼容旧客户端）；vectors = 按 TEXT_TEMPLATES 展开的一组，供手机端取最大值
+    return {
+        "model": settings.model_name,
+        "dim": len(vectors[0]),
+        "vector": vectors[0],
+        "vectors": vectors,
+        "templates": TEXT_TEMPLATES,
+    }
 
 
 @app.get("/embed/neutral")
