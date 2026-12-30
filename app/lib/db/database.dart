@@ -139,6 +139,21 @@ CREATE INDEX idx_embeddings_model ON embeddings(model);
     return rows.map(MediaItem.fromMap).toList();
   }
 
+  /// 把残留在 running 的状态复位成 pending：进程在处理中途被杀（ANR / 用户划掉）时，
+  /// 条目会停在 running，而待办查询只取 pending/error，否则永远不会再被处理。
+  Future<int> resetStaleRunning() async {
+    final batch = _db.batch();
+    for (final col in [Schema.colYoloStatus, Schema.colOcrStatus, Schema.colEmbedStatus]) {
+      batch.update(
+        'media',
+        {col: StageStatus.pending.code},
+        where: '$col = ?',
+        whereArgs: [StageStatus.running.code],
+      );
+    }
+    return (await batch.commit(noResult: true)).length;
+  }
+
   /// 需要 PC 计算 embedding 的条目。
   Future<List<MediaItem>> pendingEmbeddings({int limit = 50}) async {
     final rows = await _db.rawQuery(

@@ -111,9 +111,14 @@ class IndexingService {
       progress = progress.copyWith(modelDownloading: false, clearCurrent: true);
       onProgress?.call(progress);
 
-      // 分批取 pending/error，处理完一批再取，直到没有
+      // 分批取 pending/error，处理完一批再取，直到没有。
+      // error 条目每次运行只重试一次（attempted 去重），否则一张永远失败的图会被无限重试。
+      // 上次进程中途被杀留下的 running 先复位，否则那些条目永远不会被再处理。
+      await db.resetStaleRunning();
+      final attempted = <String>{};
       while (true) {
         final batch = await db.pendingLocalWork(limit: 20);
+        batch.removeWhere((i) => !attempted.add(i.id));
         if (batch.isEmpty) break;
         progress = progress.copyWith(total: progress.total == 0 ? batch.length : progress.total);
         for (final item in batch) {

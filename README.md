@@ -105,6 +105,7 @@ cd server
   - 系统对每个 App 的**持久授权上限 512 条，超出会静默淘汰最旧的**（AOSP `UriGrantsManagerService.MAX_PERSISTED_URI_GRANTS`）。设置页显示当前用量；要管理上千张请分批添加、并在琥珀里删掉不用的条目（会释放授权）。
   - Photo Picker 单次上限 100 张（Android 14 未放开，`MediaStore.PICK_IMAGES_MAX_LIMIT`）。
 - 离线优先；PC 不可达时语义搜索给出明确提示，本地搜索不受影响。
+- **YOLO 默认走 CPU（XNNPACK）**。`ultralytics_yolo` 的图片推理跑在 Android 平台主线程上，而 Flutter 3.50 的 Dart UI isolate 也合并到了主线程——GPU（OpenGL）delegate 一旦卡住（模拟器、部分机型的驱动），整个 App ANR 且无法被打断。640px 的 YOLO26n 在手机 CPU 上只要几十毫秒；设置里有「GPU 加速（实验）」开关。
 - v1 只做照片，不做视频。
 
 ## 真机验收

@@ -50,7 +50,7 @@ final dbProvider = FutureProvider<AmberDatabase>((ref) async {
 
 final yoloServiceProvider = Provider<YoloService>((ref) {
   final s = ref.watch(settingsProvider).value;
-  final svc = YoloService(modelId: s?.yoloModel ?? 'yolo26n');
+  final svc = YoloService(modelId: s?.yoloModel ?? 'yolo26n', useGpu: s?.yoloUseGpu ?? false);
   ref.onDispose(svc.dispose);
   return svc;
 });

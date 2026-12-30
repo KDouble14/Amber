@@ -16,6 +16,7 @@ class Settings {
   static const keyEmbedModel = 'embed.model';
   static const keyLastSyncAt = 'embed.last_sync_at';
   static const keyYoloModel = 'yolo.model';
+  static const keyYoloGpu = 'yolo.gpu';
   static const keyOnboardingDone = 'ui.onboarding_done';
 
   static Future<Settings> load() async => Settings(await SharedPreferences.getInstance());
@@ -49,6 +50,11 @@ class Settings {
 
   String get yoloModel => _p.getString(keyYoloModel) ?? 'yolo26n';
   Future<void> setYoloModel(String v) => _p.setString(keyYoloModel, v);
+
+  /// YOLO 推理用 GPU（LiteRT OpenGL delegate）。默认关：推理跑在平台主线程上，
+  /// GPU delegate 在模拟器 / 部分机型会卡死整个 App；CPU(XNNPACK) 跑 640px 的 YOLO26n 只要几十毫秒。
+  bool get yoloUseGpu => _p.getBool(keyYoloGpu) ?? false;
+  Future<void> setYoloUseGpu(bool v) => _p.setBool(keyYoloGpu, v);
 
   bool get computeSha256 => _p.getBool(keyComputeSha256) ?? true;
   Future<void> setComputeSha256(bool v) => _p.setBool(keyComputeSha256, v);

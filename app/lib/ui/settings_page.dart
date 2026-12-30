@@ -193,6 +193,20 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   title: const Text('物体检测模型'),
                   subtitle: Text('YOLO26n（COCO 80 类）· ultralytics_yolo · 首次运行自动下载'),
                 ),
+                SwitchListTile(
+                  secondary: const Icon(Icons.memory),
+                  title: const Text('物体识别用 GPU 加速（实验）'),
+                  subtitle: Text(settings?.yoloUseGpu ?? false
+                      ? '用 LiteRT 的 OpenGL delegate。如果索引时 App 卡死，请关掉它'
+                      : '默认 CPU（XNNPACK）：每张图几十毫秒，最稳。模拟器上 GPU 会卡死 App'),
+                  value: settings?.yoloUseGpu ?? false,
+                  onChanged: settings == null
+                      ? null
+                      : (v) async {
+                          await settings.setYoloUseGpu(v);
+                          ref.invalidate(settingsProvider); // 同时重建 YoloService
+                        },
+                ),
               ],
             ),
           ),

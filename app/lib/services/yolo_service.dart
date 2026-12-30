@@ -24,7 +24,10 @@ class YoloException implements Exception {
 ///
 /// 官方模型 id `yolo26n` 首次联网自动下载并缓存，之后完全离线。
 class YoloService {
-  YoloService({this.modelId = 'yolo26n', this.useGpu = true});
+  /// [useGpu] 默认 false：ultralytics_yolo 的 predictSingleImage 在平台主线程同步推理，
+  /// 而 Flutter 3.50 的 Dart UI isolate 也跑在主线程——GPU delegate 一旦卡住（模拟器 / 部分
+  /// 机型的 OpenGL 驱动），整个 App ANR 且无法被打断。CPU 跑 640px 的 nano 模型只要几十毫秒。
+  YoloService({this.modelId = 'yolo26n', this.useGpu = false});
 
   final String modelId; // 官方模型 id：yolo26n / yolo26s ...（COCO 80 类）
   final bool useGpu;
