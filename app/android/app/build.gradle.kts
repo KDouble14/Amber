@@ -1,7 +1,24 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// ── 签名 ──────────────────────────────────────────────────────────────────────
+// release 签名从 key.properties 读（storeFile / storePassword / keyAlias / keyPassword）。
+// 查找顺序：环境变量 AMBER_KEY_PROPS 指向的文件 → android/key.properties（已 gitignore）。
+// keystore 文件本身放在仓库外（见 F:\Amber\amber-keystore\README.txt）；丢了就得卸载重装才能升级。
+// 两处都没有 → 退回 debug 签名（只适合模拟器 / 本机自测，别往外发）。
+val keyProps = Properties().apply {
+    val fromEnv = System.getenv("AMBER_KEY_PROPS")
+    val f = if (fromEnv != null) file(fromEnv) else rootProject.file("key.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+val hasReleaseKey = keyProps.getProperty("storeFile") != null
+if (!hasReleaseKey) {
+    logger.warn("Amber: 没找到 key.properties，release 包将使用 debug 签名（仅自测用）")
 }
 
 android {
@@ -25,10 +42,23 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = file(keyProps.getProperty("storeFile"))
+                storePassword = keyProps.getProperty("storePassword")
+                keyAlias = keyProps.getProperty("keyAlias")
+                keyPassword = keyProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // 个人自装：先用 debug 签名打 release 包；要正式签名时改成自己的 keystore
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseKey) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
+            // 不开 R8 / 资源收缩：LiteRT、ML Kit、ONNX 都带原生库和反射，个人自装不值得冒这个险
+            isMinifyEnabled = false
+            isShrinkResources = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

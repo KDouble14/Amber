@@ -73,11 +73,14 @@ flutter doctor          # 期望：Android toolchain ✓（Visual Studio ✗ 可
 ```powershell
 cd app
 flutter pub get
-flutter build apk --debug      # 或 --release（个人自用，release 用 debug 签名即可）
-# 产物：app\build\app\outputs\flutter-apk\app-release.apk
+flutter build apk --release --split-per-abi   # 装手机用 arm64 那个：app-arm64-v8a-release.apk（约 68 MB）
+# flutter build apk --release                 # 通吃包 app-release.apk（约 177 MB，含 4 种 ABI）
+# flutter build apk --debug                   # 自测用
 ```
 
-把 APK 传到手机安装（允许「安装未知来源应用」）。`applicationId = io.github.kdouble14.amber`。
+**签名**：release 包从 `app\android\key.properties` 读 keystore（`storeFile / storePassword / keyAlias / keyPassword`；也可用环境变量 `AMBER_KEY_PROPS` 指向这个文件）。这个文件和 keystore 本体都**不入库**——换机器时照着 `app\android\app\build.gradle.kts` 顶部的说明重新生成一份；找不到就自动退回 debug 签名（Gradle 会打一行 warn）。**以后升级安装必须用同一个 keystore 签名**，丢了只能卸载重装（图库引用随之丢失），请把两份文件备份到别处。没有开 R8 / 资源收缩——LiteRT、ML Kit、ONNX 都带原生库和反射，个人自装不值得冒这个险。
+
+把 APK 传到手机安装。vivo（OriginOS）需要在开发者选项里打开「USB 安装」才能 `adb install`，否则报 `INSTALL_FAILED_USER_RESTRICTED`；直接用文件管理器点 APK 安装则只需允许「安装未知来源应用」。`applicationId = io.github.kdouble14.amber`，版本 1.0.0（versionCode 2）。
 
 ### 2. 手机上
 
@@ -131,7 +134,9 @@ adb install -r app\build\app\outputs\flutter-apk\app-debug.apk   # 雷电开着 
 
 ## 真机验收
 
-见 [`docs/m0-checklist.md`](docs/m0-checklist.md)：持久 URI 重启后仍可读、Photo Picker vs SAF、OCR、YOLO 下载、删除原图后的表现等。
+见 [`docs/m0-checklist.md`](docs/m0-checklist.md)：持久 URI 重启后仍可读、Photo Picker vs SAF、OCR、YOLO 下载、删除原图后的表现等。真机是 vivo X100 Pro（V2324A，Android 14，有 Google 服务），清单末尾有专门一段。
+
+出了问题先看 **设置 → 关于 → 诊断信息 → 复制**：里面是版本、系统、关键设置和最近 300 条运行日志（导入 / 索引 / PC 通信 / ONNX 加载 / 未处理异常；不含 token、不含照片内容）。
 
 ## 开源许可
 

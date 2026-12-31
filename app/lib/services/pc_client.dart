@@ -5,6 +5,8 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import 'diag_log.dart';
+
 class PcHealth {
   const PcHealth({
     required this.status,
@@ -49,7 +51,10 @@ class PcHealth {
 
 /// 和 PC 通信出错的统一类型。code: unreachable / timeout / unauthorized / server_* / bad_* / protocol
 class PcException implements Exception {
-  PcException(this.code, this.message, {this.statusCode});
+  PcException(this.code, this.message, {this.statusCode}) {
+    // 所有 PC 通信错误都在这里诞生，顺手记一笔，设置页可复制
+    DiagLog.warn('pc', toString());
+  }
   final String code;
   final String message;
   final int? statusCode;

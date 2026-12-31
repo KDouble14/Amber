@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
 import '../core/bert_tokenizer.dart';
+import 'diag_log.dart';
 import 'pc_client.dart';
 
 /// 查询模板——必须与 server/clip_service.py 的 `TEXT_TEMPLATES` 一致。
@@ -127,13 +128,19 @@ class OnnxTextEncoder {
     final local = await localModel(prefer);
     if (local == null) throw StateError('模型还没下载');
     final before = await pssKb();
-    final r = await _ch.invokeMethod<Map<dynamic, dynamic>>('loadModel', {'path': modelFile(local.name).path});
-    loadMs = (r?['loadMs'] as num?)?.toInt() ?? 0;
-    dim = (r?['dim'] as num?)?.toInt() ?? 0;
+    try {
+      final r = await _ch.invokeMethod<Map<dynamic, dynamic>>('loadModel', {'path': modelFile(local.name).path});
+      loadMs = (r?['loadMs'] as num?)?.toInt() ?? 0;
+      dim = (r?['dim'] as num?)?.toInt() ?? 0;
+    } catch (e, st) {
+      DiagLog.error('onnx', '加载 ${local.name} 失败', e, st);
+      rethrow;
+    }
     loadedName = local.name;
     _loaded = true;
     _neutral = [for (final t in kNeutralPrompts) await embedNormalized(t)];
     pssDeltaKb = (await pssKb()) - before;
+    DiagLog.info('onnx', '已加载 ${local.name}：dim $dim，加载 $loadMs ms，内存 +${(pssDeltaKb! / 1024).round()} MB');
   }
 
   /// 加载模型（含 6 条中性词预热）后进程多占的内存，KB；没加载过为 null。

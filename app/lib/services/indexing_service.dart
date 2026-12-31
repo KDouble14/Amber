@@ -3,6 +3,7 @@ import 'dart:io';
 
 import '../db/database.dart';
 import '../models/media_item.dart';
+import 'diag_log.dart';
 import 'media_channel.dart';
 import 'ocr_service.dart';
 import 'settings.dart';
@@ -104,7 +105,8 @@ class IndexingService {
       // 预热模型（首次会联网下载）
       try {
         await yolo.ensureLoaded();
-      } catch (e) {
+      } catch (e, st) {
+        DiagLog.error('index', 'YOLO 模型加载失败', e, st);
         progress = progress.copyWith(modelDownloading: false, failed: 1, lastError: 'YOLO 模型加载失败：$e');
         onProgress?.call(progress);
       }
@@ -137,6 +139,9 @@ class IndexingService {
     } finally {
       await sub.cancel();
       _running = false;
+      if (processed > 0 || progress.failed > 0) {
+        DiagLog.info('index', '本轮处理 $processed 条，失败 ${progress.failed}');
+      }
       onProgress?.call(progress.copyWith(running: false, clearCurrent: true));
       await MediaChannel.clearTempDir(cacheDir);
     }
@@ -168,6 +173,7 @@ class IndexingService {
       await db.updateMediaFields(item.id, {Schema.colYoloStatus: StageStatus.done.code});
       return null;
     } catch (e) {
+      DiagLog.error('yolo', '「${item.originalName ?? item.id}」识别失败', e);
       await db.updateMediaFields(item.id, {
         Schema.colYoloStatus: StageStatus.error.code,
         Schema.colError: 'yolo: $e',
@@ -190,6 +196,7 @@ class IndexingService {
       // 原图读不到 → 标记不可用 + skipped，不再重试；其他解码错误 → error 可重试
       final readable = await channel.isReadable(item.uri);
       if (!readable) {
+        DiagLog.warn('ocr', '原图不可用，跳过 OCR：${item.originalName ?? item.id}');
         await db.updateMediaFields(item.id, {
           Schema.colOcrStatus: StageStatus.skipped.code,
           Schema.colOriginalAvailable: 0,
@@ -203,6 +210,7 @@ class IndexingService {
       });
       return 'OCR「${item.originalName ?? item.id}」失败：${e.message}';
     } catch (e) {
+      DiagLog.error('ocr', '「${item.originalName ?? item.id}」识别失败', e);
       await db.updateMediaFields(item.id, {
         Schema.colOcrStatus: StageStatus.error.code,
         Schema.colError: 'ocr: $e',

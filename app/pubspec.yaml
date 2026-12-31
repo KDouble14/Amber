@@ -1,7 +1,7 @@
 name: amber
 description: "琥珀（Amber）—— 把想留下的照片收进琥珀，之后用一句话找回来。"
 publish_to: 'none'
-version: 0.1.0+1
+version: 1.0.0+2
 
 environment:
   sdk: ^3.13.0

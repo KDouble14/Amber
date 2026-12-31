@@ -1,10 +1,15 @@
+import 'dart:io' show Platform;
+
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../providers/app_providers.dart';
+import '../services/diag_log.dart';
 import '../services/media_channel.dart';
+import '../services/settings.dart';
 import 'about_page.dart';
 import 'format.dart';
 import 'theme.dart';
@@ -511,6 +516,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   trailing: const Chevron(),
                   onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const AboutPage())),
                 ),
+                const Hairline(),
+                ValueListenableBuilder<int>(
+                  valueListenable: DiagLog.revision,
+                  builder: (_, _, _) => IconRow(
+                    icon: Icons.bug_report_outlined,
+                    pastel: Pastel.rose,
+                    title: '诊断信息',
+                    subtitle: DiagLog.length == 0 ? '还没有记录到运行事件' : '最近 ${DiagLog.length} 条运行日志（不含照片内容）',
+                    trailing: TextButton(onPressed: settings == null ? null : () => _copyDiagnostics(context, settings), child: const Text('复制')),
+                  ),
+                ),
               ],
             ),
           ),
@@ -519,6 +535,22 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ],
       ),
     );
+  }
+
+  /// 把诊断日志整段复制到剪贴板：版本 / 系统 / 关键设置 + 最近 300 条事件。不含 token、不含照片内容。
+  Future<void> _copyDiagnostics(BuildContext context, Settings s) async {
+    final info = await PackageInfo.fromPlatform();
+    final header = [
+      'Amber ${info.version} (${info.buildNumber})',
+      '${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
+      'PC=${s.pcBaseUrl.isEmpty ? '(未设置)' : s.pcBaseUrl}  离线语义=${s.onnxSemantic ? '开' : '关'}  模型=${s.onnxModel}',
+      '选择器=${s.useSafPicker ? 'SAF' : 'Photo Picker'}  OCR=${s.ocrEnabled ? '开' : '关'}  GPU=${s.yoloUseGpu ? '开' : '关'}',
+      '文件夹 ${s.folders.length} 个',
+      '',
+    ].join('\n');
+    await Clipboard.setData(ClipboardData(text: DiagLog.dump(header: header)));
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('已复制 ${DiagLog.length} 条诊断日志')));
   }
 
   Future<void> _confirmClear(BuildContext context) async {

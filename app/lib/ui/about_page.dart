@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart' show LicenseEntryWithLineBreaks, LicenseRegistry;
 import 'package:material_ui/material_ui.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class AboutPage extends StatelessWidget {
@@ -60,12 +61,16 @@ class AboutPage extends StatelessWidget {
               OutlinedButton.icon(
                 icon: const Icon(Icons.article_outlined),
                 label: const Text('第三方许可'),
-                onPressed: () => showLicensePage(
-                  context: context,
-                  applicationName: '琥珀 Amber',
-                  applicationVersion: '0.1.0',
-                  applicationLegalese: 'AGPL-3.0',
-                ),
+                onPressed: () async {
+                  final info = await PackageInfo.fromPlatform();
+                  if (!context.mounted) return;
+                  showLicensePage(
+                    context: context,
+                    applicationName: '琥珀 Amber',
+                    applicationVersion: '${info.version} (${info.buildNumber})',
+                    applicationLegalese: 'AGPL-3.0',
+                  );
+                },
               ),
             ],
           ),

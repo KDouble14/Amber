@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 
 import '../db/database.dart';
 import '../models/media_item.dart';
+import 'diag_log.dart';
 import 'media_channel.dart';
 import 'settings.dart';
 
@@ -65,11 +66,13 @@ class ImportService {
             report.skipped++;
         }
       } catch (e) {
+        DiagLog.error('import', '「${ref.name ?? ref.uri}」导入失败', e);
         report.failed++;
         report.errors.add('${ref.name ?? ref.uri}: $e');
       }
       onProgress?.call(done, refs.length);
     }
+    DiagLog.info('import', '导入 ${refs.length} 条：新增 ${report.added}，跳过 ${report.skipped}，失败 ${report.failed}');
     if (notPersisted > 0) {
       report.warnings.add('$notPersisted 张的读取授权无法持久化（机型/云相册不支持），重启后可能读不到原图，缩略图与索引不受影响。');
     }

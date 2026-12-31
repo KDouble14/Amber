@@ -1,23 +1,25 @@
 # Amber（琥珀）方案
 
-> 状态：v0.2，关键决策已确认，可进入实现
-> 日期：2026-12-29
+> 状态：v0.3，v1.0.0 release APK 已打出（M0–M5 模拟器验收完成）；真机验收待做
+> 日期：2026-12-31（v0.2 为 2026-12-29）
 > 平台：Android 14（Flutter，个人自装 APK）+ 可选 Windows PC 服务
+> 真机：vivo X100 Pro（V2324A），Android 14，有 Google 服务
 > 第一版范围：照片；视频放到最后
-> 名称：Amber / 琥珀
+> 名称：Amber / 琥珀，包名 `io.github.kdouble14.amber`，仓库 https://github.com/KDouble14/Amber
 
 ## 0. 给实现会话的交接摘要
 
 新会话开始写代码前先读这一节：
 
-- 项目名：**Amber（琥珀）**，中文显示名「琥珀」，包名暂定 `com.example.amber`（可改）。
-- 产品一句话：**把想留下的照片收进琥珀，之后用一句话找回来。** 只添加用户选定的照片，不扫描整个相册。
-- **不复制原图、不生成工作副本**：保存原图的 `content URI` + 持久读取权限 + 512–640px 缩略图 + 本地索引。处理时允许一次性临时缓存，用完立即删除。
+- 项目名：**Amber（琥珀）**，中文显示名「琥珀」，包名 `io.github.kdouble14.amber`，仓库 https://github.com/KDouble14/Amber 。
+- 产品一句话：**把想留下的照片收进琥珀，之后用一句话找回来。** 只添加用户选定的照片（逐张选或整个文件夹），不扫描整个系统相册。
+- **不复制原图、不生成工作副本**：保存原图的 `content URI` + 持久读取权限 + 512–640px 缩略图 + 本地索引。处理时允许一次性临时缓存，用完立即删除（看大图、分享各一个临时文件）。
 - **离线优先**：YOLO26n 物体标签 + ML Kit 中文 OCR + 日期/标签搜索全部在手机本地；不依赖 PC。
-- **语义搜索**：v1 由 PC 上的 Chinese-CLIP 提供文字向量，手机本地用保存的图像向量做余弦排序；PC 不保存照片、不保存索引。v1.1 再验证把 CLIP 文字编码器搬到手机。
+- **语义搜索**：图像向量由 PC 上的 Chinese-CLIP 算、存在手机；文字向量 v1 由 PC 算，**v1.1 已验证可以在手机上算**（Chinese-CLIP 文字塔导出 ONNX，混合量化 274 MB，对齐 0.997，默认开「离线语义」模式）。PC 不保存照片、不保存索引。
+- **持久 URI 授权有 512 条系统上限**：逐张选的每张占 1 条；**整个文件夹导入只占 1 条**（`ACTION_OPEN_DOCUMENT_TREE`），大相册走这条路。
+- **进度**：M0–M5 完成（模拟器），v1.0.0 签名 release APK 已打出；下一步是真机验收（vivo X100 Pro），清单在仓库 `docs/m0-checklist.md` 末尾。
 - **视频**放 v2；第一版不做。
 - **个人自装 APK**，不上架、不接第三方云、不申请全量相册权限。
-- 开工顺序：**M0 先验证工具链和 Android 14 的持久 URI/照片选择器**，再进入 M1；不要跳过 M0 直接建完整项目。
 - PC 环境：Windows + Python 3.12 venv，无网络限制；Chinese-CLIP 从 Hugging Face/ModelScope 下载；GTX 1650 CUDA，CPU 兜底；不用 Docker。
 
 ## 1. 已确认决策
@@ -36,6 +38,10 @@
 | 分发 | 个人自装，不上应用商店 |
 | 模型 | YOLO26n（COCO 80 类，不训练）+ Chinese-CLIP ViT-B/16 |
 | 语义阶段 | v1 在线语义；v1.1 离线语义技术验证；不阻塞 v1 |
+| 真机 | vivo X100 Pro（V2324A），Android 14，有 Google 服务（2026-12-31 确认） |
+| 批量导入 | 2026-12-31 新增：`ACTION_OPEN_DOCUMENT_TREE` 整个文件夹导入，1 条授权，可重新扫描；相册 App 的虚拟分类不支持 |
+| 离线语义默认模型 | 2026-12-31：Chinese-CLIP 文字塔 ONNX 混合量化（注意力 int8 + FFN fp32，274 MB，对齐 0.997） |
+| 预览与分享 | 2026-12-31 新增：原图预览（≤4096px 全屏查看器）；分享到微信（临时副本 + FileProvider） |
 
 > 以上决策由用户在 2026-12-29 确认。后续如果改变，直接更新本文件并注明日期。
 
@@ -121,7 +127,7 @@
 | 按日期/添加时间筛选 | ✅ | ✅ | 本地 |
 | 中文自然语言语义搜 | ❌（v1） | ✅ | PC 上的 Chinese-CLIP 文字编码器 |
 | 新添加照片的语义向量 | — | ✅ | PC 上的 Chinese-CLIP 图像编码器 |
-| 离线语义（v1.1 尝试） | 视 M4 结果 | ✅ | 手机上的 CLIP 文字编码器 |
+| 中文自然语言语义搜（离线，v1.1） | ✅ 已同步照片 | ✅ | 手机上的 CLIP 文字编码器（ONNX 混合量化 274 MB，模型文件需先从 PC 下载一次） |
 | 查看原图全尺寸 | 原图仍可读时 ✅ | 原图仍可读时 ✅ | 原图文件/云相册已下载 |
 
 > 说明：YOLO 只解决「图里有什么物体」；「夏天」「海边」「开心」这类语义是 CLIP 的职责。两者不能互相替代。
@@ -140,9 +146,12 @@
   4. 可选计算 SHA-256（流式读取原图，用于去重；大图可改用缩略图哈希 + 大小/名称辅助判断）。
 - **不保存原图副本，也不保存 2048px 工作副本。**
 - 原图在系统相册中保持不变；在 App 删除只删除 URI 引用、缩略图、标签/OCR/embedding，不删除系统相册里的原图。
-- 查看大图、OCR 时按 URI 读原图，**在内存中解码**；高像素照片先降采样到 ≤2048。YOLO 和 CLIP 使用缩略图即可。
+- 查看大图、OCR 时按 URI 读原图，**在内存中解码**；高像素照片先降采样到 ≤4096（全屏查看器，双指缩放 / 双击放大；临时文件 `cache/amber-tmp/view_*.jpg`，退出即删）。YOLO 和 CLIP 使用缩略图即可。
 - 如果某个库必须要求文件路径，最多只写入一个一次性 cache 临时文件，处理完立即删除；**不保留任何长期副本**。
 - 添加时可多选/分批；第一批建议 20–50 张验证流程。
+- **整个文件夹导入（2026-12-31 新增）**：`ACTION_OPEN_DOCUMENT_TREE` 选一个相册文件夹，递归列出图片（含子目录，上限 2 万张），走同一条导入流水线；URI 形如 `content://…/tree/<treeId>/document/<docId>`，靠树授权读取、不逐个持久化。支持重新扫描（按 URI 去重）和移除（可连照片一起）。
+- **持久授权上限**：系统对每个 App 只保留 512 条持久 URI 授权（`UriGrantsManagerService.MAX_PERSISTED_URI_GRANTS`），超出静默淘汰最旧的——被淘汰的照片会变「原图不可用」。逐张选的每张 1 条；文件夹整树 1 条，不受此限。设置页显示 `N / 512`。
+- 分享（2026-12-31 新增）：详情页右上角 / 全屏查看器 → 「发送到微信」或系统面板。原图临时复制到 `cache/amber-tmp/share/`（HEIC 或 >10 MB 转 ≤4096px JPEG），经 FileProvider 交给目标 App，下次启动清空。这是"不复制原图"唯一允许的临时副本。
 - 原图不可用（被删除/移动/云相册未下载）时：缩略图和索引仍保留，详情页显示「原图不可用」，用户可手动移除该条目。
 
 ### 6.2 本地存储
@@ -241,10 +250,10 @@ embeddings(
 ### 6.6 页面
 
 1. **图库**：缩略图网格、添加按钮、待处理/待同步队列提示、搜索入口。
-2. **添加**：系统选择器、添加进度、失败重试。
+2. **添加**：图库右下角「添加照片」底部菜单——系统选择器 / 导入整个文件夹 / 重新扫描某文件夹；添加进度、失败重试、失败原因。
 3. **搜索**：本地/语义模式切换、查询输入、结果列表、筛选（日期）。
-4. **详情**：从 URI 加载原图、标签、OCR 文字、时间、删除；原图不可用时显示占位和说明。
-5. **设置**：PC 地址与 token、连接测试、模型/索引版本、重新同步 embedding、清空缩略图/图库、Tailscale 提示、原图引用说明。
+4. **详情**：从 URI 加载原图、标签、OCR 文字、时间、来源、删除；点图进全屏查看器（双指缩放、双击放大）；右上角分享（发送到微信 / 更多分享…）；原图不可用时显示占位和说明。
+5. **设置**：PC 地址与 token、连接测试、离线语义开关与模型选择（fp16 / 混合 / int8）、本地索引开关、重新同步 embedding、已导入文件夹（重新扫描 / 移除）、授权用量 `N / 512`、清空图库、存储占用、关于与许可、诊断信息（复制日志）。
 6. **关于/许可**：模型与依赖的许可说明（见第 14 节）。
 
 ### 6.7 权限与隐私
@@ -324,10 +333,7 @@ POST /embed/text          (application/json)
 - A 完成后：手机本地即可算语义查询，只有「新照片的图像 embedding」还要 PC；B 若可行则连图像编码也搬上手机。
 - **v1 不把离线语义作为阻塞项**：先跑通 PC 语义；M4 单独验证 A，成功再并入。
 
-**M4 结果（2026-12-31，详见 [m4-offline-semantic.md](m4-offline-semantic.md)）**：方案 A 验证通过。分词器 Dart 重写、20 条 token id 与 HF 完全一致；
-文字塔导出 ONNX 在手机上跑，单条查询 16–66 ms（< 500 ms）。对齐：fp16 = 1.0000 但内存 +800 MB；全 int8 0.964（误差来自 FFN，不可接受）；
-**混合版（注意力 int8 + FFN fp32）0.997 / 274 MB / +480 MB**——选它做默认，并入 v1.1 作为可选「离线语义」模式，按需加载。
-真机（ARM64）数据待补。
+**M4 结果（2026-12-31，详见 [m4-offline-semantic.md](m4-offline-semantic.md)）**：方案 A 验证通过。分词器 Dart 重写、20 条 token id 与 HF 完全一致；文字塔导出 ONNX 在手机上跑，单条查询 16–66 ms（< 500 ms）。对齐：fp16 = 1.0000 但内存 +800 MB；全 int8 0.964（误差来自 FFN，不可接受）；**混合版（注意力 int8 + FFN fp32）0.997 / 274 MB / +480 MB——选它做默认**，并入 v1.1 作为可选「离线语义」模式。实测在雷电模拟器（x86_64）上，真机（ARM64）数据待补。B 路线（图像塔也上手机）未评估；模型按需加载 / 卸载待做。
 
 ## 9. 技术栈
 
@@ -363,6 +369,18 @@ Immich/PhotoPrism 这类自建相册服务已经有 CLIP 语义搜索和手机 A
 
 > **v1 = M0–M3 + M5**；M4 是 v1.1 的技术验证，不阻塞 v1；M6 放最后。
 
+### 进度（2026-12-31）
+
+| 阶段 | 状态 | 备注 |
+| --- | --- | --- |
+| M0 | ✅ 模拟器 / ⬜ 真机 | 雷电 9（Android 9）走 SAF 路径；Android 14 Photo Picker、HEIC、重启后持久 URI 待真机 |
+| M1 | ✅ | 另加整个文件夹导入（1 条授权） |
+| M2 | ✅ 模拟器 | YOLO GPU delegate 在模拟器 ANR，已默认关 |
+| M3 | ✅ 模拟器 | PC 关机时本地搜索不受影响 |
+| M4 | ✅ 已并入 | 见 §8 结果；v1.1 |
+| M5 | ✅ 模拟器 / ⬜ 真机 | 诊断日志（设置页复制）、自签名 release APK 1.0.0（arm64 68 MB）、同步失败 → 重试闭环验证；真机验收待做 |
+| M6 | ⬜ v2 | — |
+
 ## 11. 风险与应对
 
 | 风险 | 影响 | 对策 |
@@ -374,6 +392,8 @@ Immich/PhotoPrism 这类自建相册服务已经有 CLIP 语义搜索和手机 A
 | 手机与 PC 网络不通/Windows 防火墙 | 连不上 PC | 同 WiFi 局域网 IP；Tailscale 作为跨网络方案；连接测试按钮；提示具体错误 |
 | Android 后台限制/厂商杀后台 | 索引中断 | v1 前台处理 + 断点续跑；可选充电时处理；后续加前台服务/WorkManager |
 | **原图引用失效**（删除/移动/云相册未下载/权限撤销/重装） | 大图打不开、OCR 无法重跑 | 缩略图和索引保留；标记「原图不可用」；M0 验证持久 URI；SAF 兜底；提示重新添加；不复制原图是明确取舍 |
+| **持久 URI 授权 512 条上限**（系统静默淘汰最旧的） | 早期导入的照片悄悄变「原图不可用」 | 逐张选的每张 1 条；大相册用文件夹导入（整树 1 条）；设置页显示用量、85% 变黄；真成为瓶颈再评估 Android 14「部分照片访问」 |
+| 模拟器 ≠ 真机 | 性能 / 路径差异 | 验收清单 `docs/m0-checklist.md` 真机重跑（vivo X100 Pro） |
 | 导入 HEIC/EXIF 旋转/大图 | 显示或 OCR 错误 | 内存解码 + 降采样；处理 EXIF；缩略图上限；必要时一次性临时文件 |
 | 语义搜索质量不稳定（阈值/模型） | 结果差 | 用 30–50 张样本 + 一组查询手工评估；显示分数；先 Top-K 不设硬阈值 |
 | 许可：Ultralytics YOLO/插件 AGPL-3.0 | 公开分发需开源/商业授权 | 个人自装自用；若要分发，再评估；Chinese-CLIP 许可也需在分发前确认 |
@@ -383,27 +403,32 @@ Immich/PhotoPrism 这类自建相册服务已经有 CLIP 语义搜索和手机 A
 ## 12. 规划的项目结构（暂不创建）
 
 ```text
-amber/
-  app/                        # Flutter Android 应用
+amber/                          # https://github.com/KDouble14/Amber（AGPL-3.0）
+  app/                          # Flutter Android 应用
     lib/
-      main.dart
-      models/
-      db/                     # schema、迁移、查询
-      services/               # import、yolo、ocr、pc_client、embedding、queue
-      ui/                     # library、import、search、detail、settings
-    android/
-    pubspec.yaml
-  server/                     # PC FastAPI 服务
-    app.py
-    clip_service.py
-    requirements.txt
-    .env.example
-    README.md
+      main.dart / app.dart
+      core/                     # bert_tokenizer、unicode_tables、query_expand、semantic_rank、vector_codec
+      db/                       # schema、database（sqflite）
+      services/                 # import、indexing、ocr、yolo、onnx_text_encoder、pc_client、
+                                # embedding_sync、search、settings、media_channel、label_aliases
+      providers/                # Riverpod Notifier（app_providers.dart）
+      ui/                       # shell、library、search、detail、settings、about、theme、widgets
+    android/app/src/main/kotlin/…/AmberMediaPlugin.kt   # 选择器 / 文件夹 / 解码 / EXIF / 分享
+    android/app/src/main/kotlin/…/AmberOnnxPlugin.kt    # ONNX Runtime 会话
+    assets/models/text_tokenizer.json                   # 分词器（模型 .onnx 不入库，从 PC 下载）
+  server/                       # PC FastAPI 服务
+    app.py、clip_service.py、config.py、download_model.py
+    export_text_encoder.py、gen_unicode_tables.py        # 导出文字塔 ONNX（fp16 / int8 / 混合）
+    requirements.txt、.env.example、start.ps1、README.md
   docs/
-    plan.md                   # 本方案
+    plan.md                    # 本方案
+    m0-checklist.md             # 验收清单（真机重跑用）
+    m4-offline-semantic.md      # 离线语义实测
+    semantic-threshold.md
+  scripts/
 ```
 
-> 现在只写方案，不创建代码骨架；新会话从 M0 开始。
+> 仓库已按此结构落地；新会话先读 §0，再按 §10 的进度表接着做。
 
 ## 13. 开工前检查 / 待确认
 
@@ -418,13 +443,14 @@ amber/
 
 ### 还需要知道/开工时确认
 
-1. **手机品牌/型号**，以及是否有 Google Play 服务（影响 ML Kit 中文 OCR；没有就准备 PaddleOCR/Tesseract 备选）。
-2. Photo Picker 的持久访问在该机型上是否可靠；M0 真机验证，不行就切 SAF。
-3. 应用包名/显示名暂定 `com.example.amber` / Amber；如果用户有偏好的包名，开工时改。
+1. ~~手机品牌/型号~~ **已确认（2026-12-31）：vivo X100 Pro，型号代码 V2324A，Android 14，有 Google 服务** → ML Kit 中文 OCR 可直接用，不需要 PaddleOCR 备选。
+2. Photo Picker 的持久访问在该机型上是否可靠；M0 真机验证，不行就切 SAF。→ **待真机验收**（清单 `docs/m0-checklist.md` A3/A4/A9）。
+3. ~~应用包名~~ 已定 `io.github.kdouble14.amber` / 琥珀。
 4. 名称 Amber 目前只按自用处理；如果公开/上架，再查商标、商店重名、域名。
 5. 第一版只做照片；视频等 v1 跑通后再规划。
+6. release APK 的签名：个人自装用自签名 keystore（放在仓库外、不入库）；换手机安装同一个 APK 即可，丢了 keystore 就得卸载重装。
 
-> 本会话不写代码；新会话先读本文档，从 M0 开始。
+> 本文档是唯一的方案来源；代码仓库里的 `docs/plan.md` 是它的同步副本。
 
 ## 14. 参考与许可
 

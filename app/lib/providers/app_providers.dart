@@ -569,10 +569,13 @@ class EmbedSyncNotifier extends Notifier<SyncState> {
       final svc = await ref.read(embeddingSyncServiceProvider.future);
       final r = await svc.sync(onProgress: (done, total) => state = SyncState(syncing: true, done: done, total: total));
       state = SyncState(report: r, error: quiet ? null : r.message);
+      // 同步没成，设置页顶上那枚「在线」徽章就不该还亮着
+      if (r.message != null) ref.read(pcStatusProvider.notifier).markOffline(r.message!);
       ref.invalidate(libraryProvider);
       return r;
     } on PcException catch (e) {
       state = SyncState(error: quiet ? null : e.message);
+      ref.read(pcStatusProvider.notifier).markOffline(e.message);
       return null;
     } on StateError catch (e) {
       state = SyncState(error: quiet ? null : e.message);
@@ -631,6 +634,11 @@ class PcStatusNotifier extends Notifier<PcStatus> {
       client.close();
     }
     return state;
+  }
+
+  /// 同步 / 搜索时发现 PC 连不上，把徽章从「在线」改成本次失败的原因。
+  void markOffline(String message) {
+    if (state.online) state = PcStatus(error: message);
   }
 }
 

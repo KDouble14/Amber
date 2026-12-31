@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import 'diag_log.dart';
+
 /// 系统选择器返回的一张照片引用（不是文件！）。
 class PickedRef {
   const PickedRef({
@@ -119,8 +121,10 @@ class MediaChannelException implements Exception {
   final String code;
   final String message;
 
-  factory MediaChannelException.fromPlatform(PlatformException e) =>
-      MediaChannelException(e.code, e.message ?? 'platform error');
+  factory MediaChannelException.fromPlatform(PlatformException e) {
+    DiagLog.warn('media', '${e.code}: ${e.message ?? 'platform error'}');
+    return MediaChannelException(e.code, e.message ?? 'platform error');
+  }
 
   @override
   String toString() => 'MediaChannelException($code): $message';

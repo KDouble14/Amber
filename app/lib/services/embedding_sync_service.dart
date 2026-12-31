@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import '../core/vector_codec.dart';
 import '../db/database.dart';
 import '../models/media_item.dart';
+import 'diag_log.dart';
 import 'pc_client.dart';
 import 'settings.dart';
 
@@ -112,6 +113,7 @@ class EmbeddingSyncService {
         done += batch.length;
         onProgress?.call(done, total);
       }
+      DiagLog.info('sync', '语义向量同步完成：$synced / $total 条，模型 $model');
       await settings.setLastSyncAt(DateTime.now().millisecondsSinceEpoch);
       return SyncReport(synced: synced, model: model);
     } finally {
