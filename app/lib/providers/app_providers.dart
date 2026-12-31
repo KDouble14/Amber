@@ -375,11 +375,110 @@ class ImportNotifier extends Notifier<ImportState> {
       state = const ImportState();
       return null;
     }
+    return _importRefs(refs);
+  }
+
+  /// 选一个文件夹（相册分类）→ 整个导入。整棵树只占 1 条持久授权；之后可用 [rescanFolder] 增量导入。
+  Future<ImportReport?> importFromFolder() async {
+    if (state.busy) return null;
+    final channel = ref.read(mediaChannelProvider);
+    state = const ImportState(picking: true);
+    final FolderRef? folder;
+    try {
+      folder = await channel.pickFolder();
+    } on MediaChannelException catch (e) {
+      state = ImportState(error: '打开文件夹选择器失败：${e.message}');
+      return null;
+    }
+    if (folder == null) {
+      state = const ImportState();
+      return null;
+    }
+    final listing = await _guardedListing(folder);
+    if (listing == null) return null;
+    final report = await _importRefs(listing);
+    if (report != null) {
+      final picked = folder;
+      final settings = await ref.read(settingsProvider.future);
+      final folders = settings.folders.where((f) => f.uri != picked.uri).toList()..add(picked);
+      await settings.setFolders(folders);
+      ref.invalidate(settingsProvider);
+    }
+    return report;
+  }
+
+  /// 重新扫描一个已导入的文件夹：只在库里没有的 URI 才会处理（按 URI 去重，不重新哈希）。
+  Future<ImportReport?> rescanFolder(FolderRef folder) async {
+    if (state.busy) return null;
+    final listing = await _guardedListing(folder);
+    if (listing == null) return null;
+    return _importRefs(listing);
+  }
+
+  /// 列文件夹；失败（授权被收回 / 文件夹被删）时把错误放进状态条，不让 busy 卡死。
+  Future<List<PickedRef>?> _guardedListing(FolderRef folder) async {
+    try {
+      return await _listFolder(folder);
+    } on MediaChannelException catch (e) {
+      // 刚拿到的树授权不会记进 folders，这里顺手还回去，免得留下一条看不见的授权
+      if (!(await ref.read(settingsProvider.future)).folders.any((f) => f.uri == folder.uri)) {
+        try {
+          ref.read(mediaChannelProvider).releasePermission(folder.uri);
+        } on MediaChannelException {
+          // 没有持久权限可释放
+        }
+      }
+      state = ImportState(error: '读取文件夹「${folder.name}」失败：${e.message}。可以在设置里移除后重新导入。');
+      return null;
+    }
+  }
+
+  /// 忘掉一个文件夹：释放树的授权，并（可选）把从它导入的照片从图库移除。不碰系统相册里的原图。
+  Future<void> forgetFolder(FolderRef folder, {required bool removeItems}) async {
+    final settings = await ref.read(settingsProvider.future);
+    if (removeItems) {
+      final db = await ref.read(dbProvider.future);
+      final importer = await ref.read(importServiceProvider.future);
+      final items = await db.allMedia();
+      for (final it in items.where((m) => m.uri.startsWith(folder.documentPrefix))) {
+        await importer.removeMedia(it);
+      }
+      ref.invalidate(libraryProvider);
+      ref.invalidate(libraryCountsProvider);
+    }
+    try {
+      ref.read(mediaChannelProvider).releasePermission(folder.uri);
+    } on MediaChannelException {
+      // 树授权已经不在了
+    }
+    await settings.setFolders(settings.folders.where((f) => f.uri != folder.uri).toList());
+    ref.invalidate(settingsProvider);
+  }
+
+  Future<List<PickedRef>> _listFolder(FolderRef folder) async {
+    final channel = ref.read(mediaChannelProvider);
+    final listing = await channel.listFolder(folder.uri);
+    if (listing.truncated) {
+      _pendingWarnings.add('${folder.name} 超过 20000 张，只导入了前 20000 张');
+    }
+    return listing.files;
+  }
+
+  final List<String> _pendingWarnings = [];
+
+  Future<ImportReport?> _importRefs(List<PickedRef> refs) async {
+    if (refs.isEmpty && _pendingWarnings.isEmpty) {
+      state = const ImportState();
+      return null;
+    }
     state = ImportState(importing: true, total: refs.length);
+    final settings = await ref.read(settingsProvider.future);
     final importer = await ref.read(importServiceProvider.future);
     final report = await importer.importRefs(refs, onProgress: (done, total) {
       state = state.copyWith(done: done, total: total);
     });
+    report.warnings.addAll(_pendingWarnings);
+    _pendingWarnings.clear();
     state = state.copyWith(importing: false, report: report);
     ref.invalidate(libraryProvider);
     // 新增的照片立刻开始本地索引（前台串行）
@@ -400,13 +499,13 @@ class ImportNotifier extends Notifier<ImportState> {
 }
 
 extension on ImportState {
-  ImportState copyWith({bool? importing, int? done, int? total, ImportReport? report, String? error}) => ImportState(
+  ImportState copyWith({bool? importing, int? done, int? total, ImportReport? report, String? error, bool clearError = false}) => ImportState(
         picking: picking,
         importing: importing ?? this.importing,
         done: done ?? this.done,
         total: total ?? this.total,
         report: report ?? this.report,
-        error: error ?? this.error,
+        error: clearError ? null : (error ?? this.error),
       );
 }
 

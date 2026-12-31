@@ -24,6 +24,7 @@ class _DetailPageState extends ConsumerState<DetailPage> {
   File? _viewFile;
   bool _loadingView = false;
   String? _viewError;
+  bool _sharing = false;
   List<Map<String, Object?>> _labels = const [];
   String? _ocr;
 
@@ -66,7 +67,7 @@ class _DetailPageState extends ConsumerState<DetailPage> {
       _labels = labels;
       _ocr = ocrMap[again.id];
     });
-    // 大图查看：一次性临时文件（≤2048），离开页面即删
+    // 大图查看：一次性临时文件（≤ 原图尺寸，上限 4096），离开页面即删
     if (again.originalAvailable) {
       setState(() {
         _loadingView = true;
@@ -76,10 +77,13 @@ class _DetailPageState extends ConsumerState<DetailPage> {
         // 放在 amber-tmp/ 里：进程被杀来不及 dispose 时，下次启动 clearTempDir 会兜底清掉
         final tmpDir = await MediaChannel.tempDir(cache);
         final tmp = '${tmpDir.path}${Platform.pathSeparator}view_${again.id}.jpg';
-        await channel.decodeSampled(again.uri, tmp, maxEdge: 2048, quality: 92);
+        // 12 MP 的照片 4032px 就是无损的全尺寸；更大的（50 MP）压到 4096，内存约 48 MB
+        final longest = (again.width != null && again.height != null) ? (again.width! > again.height! ? again.width! : again.height!) : 4096;
+        await channel.decodeSampled(again.uri, tmp, maxEdge: longest.clamp(64, 4096), quality: 94);
         if (!mounted) return;
         setState(() {
           _viewFile = File(tmp);
+          _viewError = null;
           _loadingView = false;
         });
       } on MediaChannelException catch (e) {
@@ -90,6 +94,70 @@ class _DetailPageState extends ConsumerState<DetailPage> {
         });
       }
     }
+  }
+
+  /// 分享：先把原图准备成可分享文件（复制到 cache；HEIC / > 10 MB 转 JPEG），再弹系统分享。
+  Future<void> _share(BuildContext context, {required bool toWeChat}) async {
+    if (_sharing) return;
+    final it = item;
+    if (!it.originalAvailable) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('原图已不可读，无法分享')));
+      return;
+    }
+    setState(() => _sharing = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final channel = ref.read(mediaChannelProvider);
+      final file = await channel.prepareShare(it.uri, it.originalName);
+      await channel.shareImage(file.path, file.mime, toWeChat: toWeChat);
+      if (!mounted) return;
+      if (file.compressed) {
+        messenger.showSnackBar(SnackBar(content: Text('原图超过 10 MB 或是 HEIC，已转成 ≤ 4096px 的 JPEG 发送（${formatBytes(file.size)}）')));
+      }
+    } on MediaChannelException catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(SnackBar(content: Text('分享失败：${e.message}')));
+    } finally {
+      if (mounted) setState(() => _sharing = false);
+    }
+  }
+
+  void _shareSheet(BuildContext context) {
+    final theme = Theme.of(context);
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Text('分享「${item.originalName ?? '这张照片'}」', style: theme.textTheme.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+            ListTile(
+              leading: const IconTile(pastel: Pastel.mint, icon: Icons.chat_rounded, size: 40, iconSize: 20),
+              title: const Text('发送到微信'),
+              subtitle: const Text('直接打开微信，选好友或群'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _share(context, toWeChat: true);
+              },
+            ),
+            ListTile(
+              leading: const IconTile(pastel: Pastel.sky, icon: Icons.ios_share_rounded, size: 40, iconSize: 20),
+              title: const Text('更多分享…'),
+              subtitle: const Text('系统分享面板：朋友圈、QQ、保存到…'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _share(context, toWeChat: false);
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -115,6 +183,11 @@ class _DetailPageState extends ConsumerState<DetailPage> {
         backgroundColor: theme.colorScheme.surface,
         title: Text(it.originalName ?? '照片', style: theme.textTheme.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
+          IconButton(
+            tooltip: '分享',
+            icon: const Icon(Icons.ios_share_rounded),
+            onPressed: item.originalAvailable && !_sharing ? () => _shareSheet(context) : null,
+          ),
           IconButton(
             tooltip: '重新索引',
             icon: const Icon(Icons.refresh_rounded),
@@ -232,7 +305,7 @@ class _DetailPageState extends ConsumerState<DetailPage> {
             ('添加时间', formatDateTime(it.importedAt)),
             ('尺寸', it.width != null && it.height != null ? '${it.width} × ${it.height}' : '未知'),
             ('大小', formatBytes(it.sizeBytes)),
-            ('来源', it.source == 'saf' ? '文件选择器' : '系统照片选择器'),
+            ('来源', switch (it.source) { 'saf' => '文件选择器', 'folder' => '文件夹', _ => '系统照片选择器' }),
             ('存储', '只保存引用 + 缩略图'),
           ]),
         ],
@@ -242,19 +315,194 @@ class _DetailPageState extends ConsumerState<DetailPage> {
 
   Widget _buildImage(ThemeData theme) {
     final f = _viewFile;
+    final it = item;
     if (f != null && f.existsSync()) {
-      return InteractiveViewer(maxScale: 4, child: Image.file(f, fit: BoxFit.contain, gaplessPlayback: true));
+      return GestureDetector(
+        onTap: () => _openViewer(f),
+        child: Hero(tag: 'photo-${it.id}', child: Image.file(f, fit: BoxFit.contain, gaplessPlayback: true)),
+      );
     }
     final thumb = Image(
-      image: thumbProvider(item),
+      image: thumbProvider(it),
       fit: BoxFit.contain,
       gaplessPlayback: true,
       errorBuilder: (_, _, _) => Icon(Icons.broken_image_outlined, color: theme.colorScheme.onSurfaceVariant),
     );
     if (_loadingView) {
-      return Stack(children: [Positioned.fill(child: thumb), const Center(child: CircularProgressIndicator(strokeWidth: 2))]);
+      return Stack(children: [Positioned.fill(child: Hero(tag: 'photo-${it.id}', child: thumb)), const Center(child: CircularProgressIndicator(strokeWidth: 2))]);
     }
-    return thumb;
+    return Hero(tag: 'photo-${it.id}', child: thumb);
+  }
+
+  void _openViewer(File f) {
+    Navigator.of(context).push(
+      PageRouteBuilder<void>(
+        opaque: false,
+        transitionDuration: const Duration(milliseconds: 220),
+        pageBuilder: (_, _, _) => _ViewerPage(
+          file: f,
+          item: item,
+          onShare: (toWeChat) => _share(context, toWeChat: toWeChat),
+        ),
+      ),
+    );
+  }
+}
+
+/// 全屏看图：黑底、双指缩放 / 双击放大；底栏「发送到微信」「更多分享…」。
+class _ViewerPage extends StatefulWidget {
+  const _ViewerPage({required this.file, required this.item, required this.onShare});
+  final File file;
+  final MediaItem item;
+  final void Function(bool toWeChat) onShare;
+
+  @override
+  State<_ViewerPage> createState() => _ViewerPageState();
+}
+
+class _ViewerPageState extends State<_ViewerPage> {
+  final _controller = TransformationController();
+  bool _zoomed = false;
+  bool _chromeVisible = true;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _toggleZoom(TapDownDetails d) {
+    if (_zoomed) {
+      _zoomed = false;
+      _controller.value = Matrix4.identity();
+    } else {
+      _zoomed = true;
+      final size = MediaQuery.sizeOf(context);
+      const scale = 2.5;
+      final x = (size.width / 2 - d.localPosition.dx) * (scale - 1);
+      final y = (size.height / 2 - d.localPosition.dy) * (scale - 1);
+      _controller.value = Matrix4.identity()
+        ..translateByDouble(x, y, 0, 1)
+        ..scaleByDouble(scale, scale, 1, 1);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final it = widget.item;
+    final info = it.width != null && it.height != null ? '${it.width} × ${it.height} · ${formatBytes(it.sizeBytes)}' : formatBytes(it.sizeBytes);
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          GestureDetector(
+            onTap: () => setState(() => _chromeVisible = !_chromeVisible),
+            onDoubleTapDown: _toggleZoom,
+            child: InteractiveViewer(
+              transformationController: _controller,
+              minScale: 1,
+              maxScale: 8,
+              child: Hero(tag: 'photo-${it.id}', child: Image.file(widget.file, fit: BoxFit.contain, gaplessPlayback: true)),
+            ),
+          ),
+          if (_chromeVisible) ...[
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: SafeArea(
+                bottom: false,
+                child: Row(
+                  children: [
+                    BackButton(color: Colors.white, onPressed: () => Navigator.of(context).pop()),
+                    Expanded(
+                      child: Text(it.originalName ?? '照片', style: theme.textTheme.bodyMedium?.copyWith(color: Colors.white), maxLines: 1, overflow: TextOverflow.ellipsis),
+                    ),
+                    IconButton(
+                      tooltip: '分享',
+                      color: Colors.white,
+                      icon: const Icon(Icons.ios_share_rounded),
+                      onPressed: () => _shareSheet(context),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                ),
+              ),
+            ),
+            Positioned(
+              left: 16,
+              right: 16,
+              bottom: 0,
+              child: SafeArea(
+                top: false,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('$info · 双指缩放，双击放大', style: theme.textTheme.bodySmall?.copyWith(color: Colors.white70)),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton.tonalIcon(
+                            onPressed: () => widget.onShare(true),
+                            icon: const Icon(Icons.chat_rounded, size: 18),
+                            label: const Text('发送到微信'),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: FilledButton.tonalIcon(
+                            onPressed: () => widget.onShare(false),
+                            icon: const Icon(Icons.ios_share_rounded, size: 18),
+                            label: const Text('更多分享…'),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  void _shareSheet(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const IconTile(pastel: Pastel.mint, icon: Icons.chat_rounded, size: 40, iconSize: 20),
+              title: const Text('发送到微信'),
+              onTap: () {
+                Navigator.pop(ctx);
+                widget.onShare(true);
+              },
+            ),
+            ListTile(
+              leading: const IconTile(pastel: Pastel.sky, icon: Icons.ios_share_rounded, size: 40, iconSize: 20),
+              title: const Text('更多分享…'),
+              onTap: () {
+                Navigator.pop(ctx);
+                widget.onShare(false);
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
   }
 }
 

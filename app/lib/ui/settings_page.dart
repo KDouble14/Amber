@@ -52,12 +52,46 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     ref.invalidate(pcStatusProvider);
   }
 
+  /// 某个文件夹导入了多少张（build 里调用：跟 libraryProvider 一起刷新）。
+  int _folderCount(FolderRef f) => (ref.watch(libraryProvider).value ?? const []).where((m) => m.uri.startsWith(f.documentPrefix)).length;
+
+  Future<void> _confirmForgetFolder(BuildContext context, WidgetRef ref, FolderRef f) async {
+    final n = _folderCount(f);
+    final remove = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('移除文件夹「${f.name}」？'),
+        content: Text(n > 0
+            ? '会释放这个文件夹的读取授权。$n 张从它导入的照片要不要一起从琥珀里移除？两种选择都不会删除系统相册里的原图。'
+            : '会释放这个文件夹的读取授权，不影响系统相册里的原图。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('只移除文件夹')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(n > 0 ? '连照片一起移除' : '移除')),
+        ],
+      ),
+    );
+    if (remove == null) return;
+    await ref.read(importProvider.notifier).forgetFolder(f, removeItems: remove);
+    if (!mounted) return;
+    setState(() {});
+    final n2 = await ref.read(mediaChannelProvider).persistedCount();
+    if (mounted) setState(() => _persistedCount = n2);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final settingsAsync = ref.watch(settingsProvider);
     final counts = ref.watch(libraryCountsProvider).value;
+    // 导入结束后刷新授权计数（逐张导入每张占 1 条）
+    ref.listen(importProvider, (prev, next) {
+      if (prev?.importing == true && !next.importing) {
+        ref.read(mediaChannelProvider).persistedCount().then((n) {
+          if (mounted) setState(() => _persistedCount = n);
+        });
+      }
+    });
     final pc = ref.watch(pcStatusProvider);
     final sync = ref.watch(embedSyncProvider);
     final onnx = ref.watch(onnxProvider);
@@ -175,12 +209,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   ],
                 ),
                 const SizedBox(height: 12),
-                _OnnxStatusView(state: onnx, hasPc: settings?.hasPcConfig ?? false, preferred: settings?.onnxModel ?? 'text_encoder.fp16.onnx'),
+                _OnnxStatusView(state: onnx, hasPc: settings?.hasPcConfig ?? false, preferred: settings?.onnxModel ?? 'text_encoder.hybrid.onnx'),
                 const SizedBox(height: 12),
                 if (onnx.busy)
                   LinearProgressIndicator(value: onnx.progress > 0 ? onnx.progress : null)
                 else ...[
-                  if (onnx.localName != (settings?.onnxModel ?? 'text_encoder.fp16.onnx'))
+                  if (onnx.localName != (settings?.onnxModel ?? 'text_encoder.hybrid.onnx'))
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
                       child: PrimaryButton(
@@ -334,7 +368,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             ),
           ),
 
-          const SectionLabel('添加照片'),
+          SectionLabel('添加照片', trailing: TextButton.icon(
+            onPressed: ref.watch(importProvider).busy ? null : () => ref.read(importProvider.notifier).importFromFolder(),
+            icon: const Icon(Icons.create_new_folder_outlined, size: 18),
+            label: const Text('导入文件夹'),
+          )),
           SoftCard(
             child: Column(
               children: [
@@ -358,9 +396,45 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   icon: (_persistedCount ?? 0) > MediaChannel.persistedGrantLimit * 0.85 ? Icons.warning_amber_rounded : Icons.link_rounded,
                   pastel: (_persistedCount ?? 0) > MediaChannel.persistedGrantLimit * 0.85 ? Pastel.peach : Pastel.sky,
                   title: '原图读取授权',
-                  subtitle: _persistedCount == null ? '已添加照片的读取授权会持久保存' : '系统上限 ${MediaChannel.persistedGrantLimit} 条；超出会淘汰最旧的，建议通过琥珀删除不用的照片',
+                  subtitle: _persistedCount == null
+                      ? '逐张选的照片每张占 1 条授权，整个文件夹只占 1 条'
+                      : '已用 $_persistedCount / ${MediaChannel.persistedGrantLimit} 条（逐张选的每张 1 条，文件夹整个 1 条）；超出会淘汰最旧的',
                   trailing: _persistedCount == null ? null : PillTag('$_persistedCount / ${MediaChannel.persistedGrantLimit}', pastel: Pastel.sky),
                 ),
+                for (final f in settings?.folders ?? const <FolderRef>[]) ...[
+                  const Hairline(),
+                  IconRow(
+                    icon: Icons.drive_folder_upload_rounded,
+                    pastel: Pastel.mint,
+                    title: f.name,
+                    subtitle: '${_folderCount(f)} 张 · 整个文件夹 1 条授权，重新扫描会导入新增的照片',
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: '重新扫描',
+                          icon: const Icon(Icons.refresh_rounded),
+                          onPressed: ref.watch(importProvider).busy
+                              ? null
+                              : () async {
+                                  final r = await ref.read(importProvider.notifier).rescanFolder(f);
+                                  if (r != null && context.mounted && !r.hasFailure) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text(r.added > 0 ? r.summary() : '「${f.name}」里没有新照片'), duration: const Duration(seconds: 2)),
+                                    );
+                                    ref.read(importProvider.notifier).dismissReport();
+                                  }
+                                },
+                        ),
+                        IconButton(
+                          tooltip: '移除文件夹',
+                          icon: const Icon(Icons.delete_outline_rounded),
+                          onPressed: () => _confirmForgetFolder(context, ref, f),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ],
             ),
           ),

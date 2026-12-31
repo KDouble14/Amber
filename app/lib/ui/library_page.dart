@@ -7,6 +7,7 @@ import '../models/media_item.dart';
 import '../providers/app_providers.dart';
 import '../services/import_service.dart';
 import '../services/indexing_service.dart';
+import '../services/media_channel.dart' show FolderRef;
 import 'detail_page.dart';
 import 'format.dart';
 import 'theme.dart';
@@ -42,7 +43,7 @@ class LibraryPage extends ConsumerWidget {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: ref.watch(importProvider).busy ? null : () => ref.read(importProvider.notifier).pickAndImport(),
+        onPressed: ref.watch(importProvider).busy ? null : () => _showAddSheet(context, ref),
         icon: const Icon(Icons.add_rounded),
         label: const Text('添加照片'),
       ),
@@ -90,6 +91,60 @@ class LibraryPage extends ConsumerWidget {
   }
 }
 
+/// 「添加照片」底部菜单：逐张选 / 导入整个文件夹（相册分类）/ 重新扫描已导入的文件夹。
+void _showAddSheet(BuildContext context, WidgetRef ref) {
+  final settings = ref.read(settingsProvider).value;
+  final useSaf = settings?.useSafPicker ?? false;
+  final folders = settings?.folders ?? <FolderRef>[];
+  showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (ctx) {
+      final theme = Theme.of(ctx);
+      return SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Text('添加照片', style: theme.textTheme.titleMedium),
+            ),
+            ListTile(
+              leading: const IconTile(pastel: Pastel.sky, icon: Icons.photo_library_outlined, size: 40, iconSize: 20),
+              title: Text(useSaf ? '从文件选择器选照片' : '选择照片'),
+              subtitle: Text(useSaf ? '通过文件管理器多选' : '系统照片选择器，每次最多 100 张'),
+              onTap: () {
+                Navigator.pop(ctx);
+                ref.read(importProvider.notifier).pickAndImport();
+              },
+            ),
+            ListTile(
+              leading: const IconTile(pastel: Pastel.mint, icon: Icons.drive_folder_upload_rounded, size: 40, iconSize: 20),
+              title: const Text('导入整个文件夹（相册分类）'),
+              subtitle: const Text('在「文件」里选一个文件夹，里面的照片全部导入；只占 1 条授权，之后可重新扫描'),
+              onTap: () {
+                Navigator.pop(ctx);
+                ref.read(importProvider.notifier).importFromFolder();
+              },
+            ),
+            for (final f in folders)
+              ListTile(
+                leading: const IconTile(pastel: Pastel.lavender, icon: Icons.refresh_rounded, size: 40, iconSize: 20),
+                title: Text('重新扫描「${f.name}」'),
+                subtitle: const Text('只导入文件夹里新增的照片'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  ref.read(importProvider.notifier).rescanFolder(f);
+                },
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      );
+    },
+  );
+}
+
 /// 状态条：白色圆角卡片 + 粉彩图标块；同一段时间只显示最要紧的一件事。
 /// 导入成功只用 SnackBar 提示 2 秒；失败才显示需要手动关闭的卡片。
 class _ProgressBanner extends ConsumerStatefulWidget {
@@ -124,7 +179,9 @@ class _ProgressBannerState extends ConsumerState<_ProgressBanner> {
           _announced = r;
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!mounted) return;
-            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(r.summary()), duration: const Duration(seconds: 2)));
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(r.added == 0 ? '没有新照片（已跳过 ${r.skipped} 张已有的）' : r.summary()), duration: const Duration(seconds: 2)),
+            );
             ref.read(importProvider.notifier).dismissReport();
           });
         }
@@ -139,6 +196,14 @@ class _ProgressBannerState extends ConsumerState<_ProgressBanner> {
           onPressed: () => showDialog<void>(context: context, builder: (_) => _ImportReportDialog(report: r)),
           child: const Text('详情'),
         ),
+        onDismiss: () => ref.read(importProvider.notifier).dismissReport(),
+      );
+    }
+    if (importState.error != null && !importState.importing) {
+      return _Banner(
+        pastel: Pastel.rose,
+        icon: Icons.error_outline_rounded,
+        title: importState.error!,
         onDismiss: () => ref.read(importProvider.notifier).dismissReport(),
       );
     }

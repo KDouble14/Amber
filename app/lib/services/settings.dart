@@ -1,4 +1,8 @@
+import 'dart:convert';
+
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'media_channel.dart' show FolderRef;
 
 /// 应用设置（shared_preferences）。PC 地址、token、阈值、模型版本等。
 class Settings {
@@ -9,6 +13,7 @@ class Settings {
   static const keyPcBaseUrl = 'pc.base_url';
   static const keyPcToken = 'pc.token';
   static const keyUseSaf = 'picker.use_saf';
+  static const keyFolders = 'import.folders';
   static const keyYoloConfidence = 'yolo.confidence';
   static const keyComputeSha256 = 'import.sha256';
   static const keyOcrEnabled = 'index.ocr_enabled';
@@ -46,6 +51,21 @@ class Settings {
   bool get useSafPicker => _p.getBool(keyUseSaf) ?? false;
   Future<void> setUseSafPicker(bool v) => _p.setBool(keyUseSaf, v);
 
+  // ---- 已导入的文件夹（相册分类）：JSON 列表 [{uri,name,addedAt}] ----
+  List<FolderRef> get folders {
+    final raw = _p.getString(keyFolders);
+    if (raw == null || raw.isEmpty) return const [];
+    try {
+      final list = jsonDecode(raw) as List;
+      return [for (final e in list) FolderRef.fromJson(e as Map<Object?, Object?>)];
+    } on FormatException {
+      return const [];
+    }
+  }
+
+  Future<void> setFolders(List<FolderRef> v) =>
+      _p.setString(keyFolders, jsonEncode([for (final f in v) f.toJson()]));
+
   // ---- 索引 ----
   double get yoloConfidence => _p.getDouble(keyYoloConfidence) ?? 0.35;
   Future<void> setYoloConfidence(double v) => _p.setDouble(keyYoloConfidence, v);
@@ -72,8 +92,9 @@ class Settings {
   bool get onnxSemantic => _p.getBool(keyOnnxSemantic) ?? false;
   Future<void> setOnnxSemantic(bool v) => _p.setBool(keyOnnxSemantic, v);
 
-  /// 偏好的端上模型文件名；fp16 205 MB（与 PC 对齐 ≥0.9999），int8 104 MB（cos ≈0.96，只做对照）。
-  String get onnxModel => _p.getString(keyOnnxModel) ?? 'text_encoder.fp16.onnx';
+  /// 偏好的端上模型文件名；混合版 274 MB（注意力 int8 + FFN fp32，对齐 0.997，内存 +480 MB）是默认；
+  /// fp16 205 MB 对齐 1.0 但内存 +800 MB；int8 104 MB 对齐仅 0.96，只做对照。
+  String get onnxModel => _p.getString(keyOnnxModel) ?? 'text_encoder.hybrid.onnx';
   Future<void> setOnnxModel(String v) => _p.setString(keyOnnxModel, v);
 
   // ---- embedding 模型版本（必须和 PC /health 的 model 一致）----

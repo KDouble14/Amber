@@ -49,7 +49,7 @@ amber/
 │  │  ├─ providers/         Riverpod 状态层
 │  │  └─ ui/                图库 · 搜索 · 详情 · 设置 · 关于
 │  └─ android/app/src/main/kotlin/...
-│     └─ AmberMediaPlugin.kt   选择器、探测、EXIF、采样解码、SHA-256、URI 持久权限
+│     └─ AmberMediaPlugin.kt   选择器、文件夹导入、探测、EXIF、采样解码、SHA-256、URI 持久权限、分享
 │        AmberOnnxPlugin.kt   ONNX Runtime 文字塔推理（离线语义，实验）
 ├─ server/                  FastAPI Chinese-CLIP 编码服务（Python 3.11–3.13）
 │  ├─ app.py  clip_service.py  config.py  download_model.py  export_text_encoder.py  start.ps1  README.md
@@ -82,8 +82,10 @@ flutter build apk --debug      # 或 --release（个人自用，release 用 debu
 ### 2. 手机上
 
 1. 图库 → **添加照片** → 系统照片选择器（Android 13+，每次最多 100 张；或设置里改用文件选择器）。
+   要一次导入整个相册，选 **导入整个文件夹（相册分类）**：在「文件」里选那个文件夹，里面的照片全部导入，只占 1 条授权，之后在图库或设置里**重新扫描**就能把新增的照片导进来。
 2. 首次会自动下载 YOLO26n 模型（~10 MB），然后逐张做物体识别 + 中文 OCR；进度显示在图库顶部。
 3. **搜索** Tab：切「本地」输入「猫」「蛋糕」或截图里的文字，可叠加日期；切「语义」输入一句话（需要先完成第 3 步）。
+4. 点开照片：原图预览（上限 4096px，双指缩放 / 双击放大），右上角 **分享** → **发送到微信**（直接打开微信）或 **更多分享…**（系统面板）。超过 10 MB 或 HEIC 会自动转成 JPEG 再发。
 
 ### 3. 电脑上的语义编码服务（可选）
 
@@ -119,7 +121,9 @@ adb install -r app\build\app\outputs\flutter-apk\app-debug.apk   # 雷电开着 
 
 - **不复制原图、不生成工作副本**；只有缩略图是长期文件，临时文件只在 `cache/amber-tmp/` 且用完即删。
 - **不要全量相册权限**：不声明 `READ_MEDIA_IMAGES`。只通过系统 Photo Picker / SAF 由用户逐批选中，拿到单条 `content://` URI 并 `takePersistableUriPermission`。
-  - 系统对每个 App 的**持久授权上限 512 条，超出会静默淘汰最旧的**（AOSP `UriGrantsManagerService.MAX_PERSISTED_URI_GRANTS`）。设置页显示当前用量；要管理上千张请分批添加、并在琥珀里删掉不用的条目（会释放授权）。
+  - 系统对每个 App 的**持久授权上限 512 条，超出会静默淘汰最旧的**（AOSP `UriGrantsManagerService.MAX_PERSISTED_URI_GRANTS`）。设置页显示当前用量。
+  - **要管理上千张，用「导入整个文件夹」**：`ACTION_OPEN_DOCUMENT_TREE` 整棵树只占 1 条授权，树下的文件 URI 靠树授权读取、不逐个持久化，不受 512 限制；代价是只能选"以文件夹形式存在的相册"（相册 App 里的虚拟分类不行）。
+- 不复制原图。唯一例外是**分享**：原图临时复制到 `cache/amber-tmp/share/` 经 FileProvider 交给微信，下次启动清空。
   - Photo Picker 单次上限 100 张（Android 14 未放开，`MediaStore.PICK_IMAGES_MAX_LIMIT`）。
 - 离线优先；PC 不可达时语义搜索给出明确提示，本地搜索不受影响。装了端上模型（第 4 步）并打开「优先用端上模型」后，PC 关机也能语义搜索。
 - **YOLO 默认走 CPU（XNNPACK）**。`ultralytics_yolo` 的图片推理跑在 Android 平台主线程上，而 Flutter 3.50 的 Dart UI isolate 也合并到了主线程——GPU（OpenGL）delegate 一旦卡住（模拟器、部分机型的驱动），整个 App ANR 且无法被打断。640px 的 YOLO26n 在手机 CPU 上只要几十毫秒；设置里有「GPU 加速（实验）」开关。

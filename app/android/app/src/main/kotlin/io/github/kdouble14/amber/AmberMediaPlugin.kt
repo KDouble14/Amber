@@ -1,8 +1,10 @@
 package io.github.kdouble14.amber
 
 import android.app.Activity
+import android.content.ClipData
 import android.content.ContentResolver
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
@@ -11,9 +13,12 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Log
+import android.webkit.MimeTypeMap
+import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
@@ -38,6 +43,8 @@ import java.util.concurrent.Executors
  *  - 不申请全量相册权限：Photo Picker（API 33+，每次最多 100 张）或 SAF（ACTION_OPEN_DOCUMENT）。
  *    两种来源返回的 URI 都带 persistable 标志，用 takePersistableUriPermission 持久化，
  *    重启后仍可读。注意系统对每个 App 的持久授权上限是 512 条，超出会静默淘汰最旧的。
+ *  - 整个文件夹（相册分类）用 ACTION_OPEN_DOCUMENT_TREE 导入：整棵树只占 1 条持久授权，
+ *    树下的文件 URI 不再逐个持久化；之后可以重新扫描，把文件夹里新增的照片导进来。
  *  - 大图用采样解码；API 28+ 走 ImageDecoder（自动应用 EXIF 方向、支持 HEIF），
  *    更旧系统走 BitmapFactory + 手动 EXIF 旋转。
  */
@@ -56,7 +63,11 @@ class AmberMediaPlugin : FlutterPlugin, ActivityAware, PluginRegistry.ActivityRe
         private const val TAG = "AmberMedia"
         private const val CHANNEL = "amber/media"
         private const val REQ_PICK = 0x5A01
+        private const val REQ_PICK_TREE = 0x5A02
         private const val READ_FLAG = Intent.FLAG_GRANT_READ_URI_PERMISSION
+        private const val MAX_FOLDER_FILES = 20000
+        private const val WECHAT = "com.tencent.mm"
+        private const val SHARE_MAX_ORIGINAL = 10L * 1024 * 1024
     }
 
     // ------------------------------------------------------------ lifecycle
@@ -114,6 +125,15 @@ class AmberMediaPlugin : FlutterPlugin, ActivityAware, PluginRegistry.ActivityRe
                 result.success(null)
             }
             "persistedCount" -> result.success(persistedCount())
+            "pickFolder" -> pickFolder(result)
+            "listFolder" -> bgMap(result) { listFolder(Uri.parse(call.argument<String>("uri")!!)) }
+            "prepareShare" -> bgMap(result) { prepareShare(Uri.parse(call.argument<String>("uri")!!), call.argument<String>("name")) }
+            "shareImage" -> shareImage(
+                call.argument<String>("path")!!,
+                call.argument<String>("mime") ?: "image/jpeg",
+                call.argument<String>("target") ?: "chooser",
+                result,
+            )
             else -> result.notImplemented()
         }
     }
@@ -190,6 +210,11 @@ class AmberMediaPlugin : FlutterPlugin, ActivityAware, PluginRegistry.ActivityRe
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode == REQ_PICK_TREE) {
+            if (pendingPick?.source != "folder") return true
+            onFolderPicked(data.takeIf { resultCode == Activity.RESULT_OK })
+            return true
+        }
         if (requestCode != REQ_PICK) return false
         val state = pendingPick ?: return true
         pendingPick = null
@@ -226,6 +251,236 @@ class AmberMediaPlugin : FlutterPlugin, ActivityAware, PluginRegistry.ActivityRe
         }
         state.result.success(out)
         return true
+    }
+
+    // ------------------------------------------------------------ folder import（整棵树 = 1 条授权）
+
+    /** ACTION_OPEN_DOCUMENT_TREE：让用户在"文件"里选一个文件夹（= 相册分类），返回 {uri, name}；取消返回 null。 */
+    private fun pickFolder(result: MethodChannel.Result) {
+        val act = activity ?: run {
+            result.error("no_activity", "not attached to an activity", null)
+            return
+        }
+        if (pendingPick != null) {
+            result.error("busy", "a picker is already open", null)
+            return
+        }
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(READ_FLAG or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                putExtra(DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:DCIM"))
+            }
+        }
+        pendingPick = PendingPick(result, "folder")
+        try {
+            act.startActivityForResult(intent, REQ_PICK_TREE)
+        } catch (e: Exception) {
+            pendingPick = null
+            result.error("picker_failed", e.message, null)
+        }
+    }
+
+    private fun onFolderPicked(data: Intent?) {
+        val state = pendingPick ?: return
+        pendingPick = null
+        val tree = data?.data
+        if (tree == null) {
+            state.result.success(null)
+            return
+        }
+        val cr = activity?.contentResolver
+        val persistable = try {
+            cr?.takePersistableUriPermission(tree, READ_FLAG)
+            true
+        } catch (e: SecurityException) {
+            Log.w(TAG, "tree not persistable: $tree")
+            false
+        }
+        val name = folderDisplayName(tree)
+        state.result.success(mapOf("uri" to tree.toString(), "name" to name, "persistable" to persistable))
+    }
+
+    /** 优先目录自己的显示名，拿不到就从 documentId 取最后一段（primary:DCIM/Camera → Camera）。 */
+    private fun folderDisplayName(tree: Uri): String {
+        val cr = activity?.contentResolver
+        val queried = cr?.let { queryMeta(it, tree)?.first }
+        if (!queried.isNullOrBlank()) return queried
+        val id = try {
+            DocumentsContract.getTreeDocumentId(tree)
+        } catch (e: Exception) {
+            null
+        }
+        return id?.substringAfterLast(':')?.substringAfterLast('/') ?: tree.lastPathSegment ?: "文件夹"
+    }
+
+    /**
+     * 递归列出文件夹下所有图片（含子目录）。返回 {files:[{uri,name,mime,size,modifiedMs}], dirs, truncated}。
+     * 文件 URI 用 buildDocumentUriUsingTree 构造：权限来自树，不需要也不能逐个持久化。
+     */
+    private fun listFolder(tree: Uri): Map<String, Any?> {
+        val cr = activity?.contentResolver ?: return err("no activity")
+        val rootDoc = try {
+            DocumentsContract.getTreeDocumentId(tree)
+        } catch (e: Exception) {
+            return err("not a tree uri")
+        }
+        val out = ArrayList<Map<String, Any?>>()
+        var dirs = 0
+        var truncated = false
+        val queue = ArrayDeque<Pair<Uri, String>>()
+        queue.add(DocumentsContract.buildChildDocumentsUriUsingTree(tree, rootDoc) to "")
+        val proj = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            OpenableColumns.DISPLAY_NAME,
+            OpenableColumns.SIZE,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+        )
+        try {
+            while (queue.isNotEmpty() && !truncated) {
+                val (children, dir) = queue.removeFirst()
+                dirs++
+                cr.query(children, proj, null, null, null)?.use { c ->
+                    val iId = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val iName = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val iSize = c.getColumnIndex(OpenableColumns.SIZE)
+                    val iMime = c.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                    val iMod = c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                    while (c.moveToNext()) {
+                        if (iId < 0 || iName < 0) continue
+                        val docId = c.getString(iId) ?: continue
+                        val name = c.getString(iName) ?: continue
+                        val mime = if (iMime >= 0 && !c.isNull(iMime)) c.getString(iMime) else null
+                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            if (dirs < 500) queue.add(DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId) to "$dir$name/")
+                            continue
+                        }
+                        val isImage = mime?.startsWith("image/") == true || (mime == null && hasImageExt(name))
+                        if (!isImage) continue
+                        if (out.size >= MAX_FOLDER_FILES) {
+                            truncated = true
+                            break
+                        }
+                        out.add(
+                            mapOf(
+                                "uri" to DocumentsContract.buildDocumentUriUsingTree(tree, docId).toString(),
+                                "name" to name,
+                                "mime" to mime,
+                                "size" to (if (iSize >= 0 && !c.isNull(iSize)) c.getLong(iSize) else null),
+                                "modifiedMs" to (if (iMod >= 0 && !c.isNull(iMod)) c.getLong(iMod) else null),
+                                "dir" to dir,
+                            ),
+                        )
+                    }
+                }
+            }
+        } catch (e: SecurityException) {
+            return err("permission revoked for this folder")
+        } catch (e: Exception) {
+            return err(e.message ?: "cannot list folder")
+        }
+        // 按路径名排序（自然顺序，IMG_2 排在 IMG_10 前面）
+        out.sortWith(compareBy({ m -> m["dir"] as? String ?: "" }, { m -> naturalKey(m["name"] as? String ?: "") }))
+        return mapOf("files" to out, "dirs" to dirs, "truncated" to truncated, "error" to null)
+    }
+
+    private fun hasImageExt(name: String): Boolean {
+        val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        return ext in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "dng", "avif")
+    }
+
+    private fun naturalKey(s: String): String {
+        // 数字段按数值补零，让字符串比较变成自然顺序
+        val sb = StringBuilder()
+        var i = 0
+        while (i < s.length) {
+            if (s[i].isDigit()) {
+                val start = i
+                while (i < s.length && s[i].isDigit()) i++
+                val num = s.substring(start, i)
+                sb.append('%').append(num.padStart(10, '0'))
+            } else {
+                sb.append(s[i])
+                i++
+            }
+        }
+        return sb.toString()
+    }
+
+    // ------------------------------------------------------------ share（分享到微信 / 系统分享）
+
+    /**
+     * 把原图准备成一个可分享的文件：微信对 DocumentsProvider 的 URI 挑食，统一复制到 cache/amber-tmp/share/；
+     * HEIC 或 > 10 MB 的转成 ≤ 4096px 的 JPEG。返回 {path, mime, size, compressed}。
+     */
+    private fun prepareShare(uri: Uri, name: String?): Map<String, Any?> {
+        val act = activity ?: return err("no activity")
+        val cr = act.contentResolver
+        val dir = File(act.cacheDir, "amber-tmp/share")
+        // 上一次的分享文件不再需要
+        dir.listFiles()?.forEach { it.delete() }
+        dir.mkdirs()
+        var mime = cr.getType(uri)
+        val size = queryMeta(cr, uri)?.second ?: try {
+            cr.openAssetFileDescriptor(uri, "r")?.use { it.length.toInt() }
+        } catch (e: Exception) {
+            null
+        }
+        val safeBase = (name ?: "image").substringBeforeLast('.').replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]+"), "_").ifBlank { "image" }
+        if (mime == null) {
+            val ext = name?.substringAfterLast('.', "")?.lowercase(Locale.ROOT)
+            mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+        }
+        val transcode = mime != null && (mime.contains("heic") || mime.contains("heif")) || (size ?: 0) > SHARE_MAX_ORIGINAL
+        if (!transcode) {
+            val ext = (name ?: "").substringAfterLast('.', "").lowercase(Locale.ROOT).ifBlank {
+                MimeTypeMap.getSingleton().getExtensionFromMimeType(mime ?: "") ?: "jpg"
+            }
+            val out = File(dir, "$safeBase.$ext")
+            val opened = cr.openInputStream(uri) ?: return err("cannot open uri")
+            opened.use { ins -> FileOutputStream(out).use { fos -> ins.copyTo(fos, 1 shl 20) } }
+            return mapOf("path" to out.path, "mime" to (mime ?: "image/jpeg"), "size" to out.length(), "compressed" to false, "error" to null)
+        }
+        val out = File(dir, "$safeBase.jpg")
+        val r = decodeTo(uri, out, 4096, 92)
+        if (r["error"] != null) return r
+        return mapOf("path" to out.path, "mime" to "image/jpeg", "size" to out.length(), "compressed" to true, "error" to null)
+    }
+
+    /** 弹出分享。target = "wechat" 时直奔微信（没装则退回系统分享面板）。 */
+    private fun shareImage(path: String, mime: String, target: String, result: MethodChannel.Result) {
+        val act = activity ?: run {
+            result.error("no_activity", "not attached to an activity", null)
+            return
+        }
+        try {
+            val file = File(path)
+            if (!file.exists()) {
+                result.error("no_file", "share file missing", null)
+                return
+            }
+            val uri = FileProvider.getUriForFile(act, "${act.packageName}.fileprovider", file)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = ClipData.newRawUri(null, uri)
+                addFlags(READ_FLAG)
+                if (target == "wechat" && isInstalled(WECHAT)) setPackage(WECHAT)
+            }
+            val chooser = Intent.createChooser(send, if (target == "wechat") "分享到微信" else "分享图片").apply {
+                addFlags(READ_FLAG)
+            }
+            act.startActivity(chooser)
+            result.success(true)
+        } catch (e: Exception) {
+            result.error("share_failed", e.message, null)
+        }
+    }
+
+    private fun isInstalled(pkg: String): Boolean = try {
+        activity?.packageManager?.getLaunchIntentForPackage(pkg) != null
+    } catch (e: Exception) {
+        false
     }
 
     private fun queryMeta(cr: ContentResolver, uri: Uri): Pair<String?, Int?>? {

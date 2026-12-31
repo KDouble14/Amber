@@ -11,19 +11,23 @@ class PickedRef {
     this.mime,
     this.size,
     this.persistable = false,
+    this.modifiedMs,
   });
 
   /// content://... 原图引用
   final String uri;
 
-  /// photo_picker | saf
+  /// photo_picker | saf | folder
   final String source;
   final String? name;
   final String? mime;
   final int? size;
 
-  /// SAF 模式下已成功 takePersistableUriPermission
+  /// SAF 模式下已成功 takePersistableUriPermission；folder 模式下权限来自整棵树，不用逐个持久化
   final bool persistable;
+
+  /// 文件修改时间（文件夹导入时有）；没有 EXIF 时作为拍摄时间的兜底
+  final int? modifiedMs;
 
   static PickedRef fromMap(Map<Object?, Object?> m) => PickedRef(
         uri: m['uri']! as String,
@@ -32,7 +36,42 @@ class PickedRef {
         mime: m['mime'] as String?,
         size: (m['size'] as num?)?.toInt(),
         persistable: m['persistable'] == true,
+        modifiedMs: (m['modifiedMs'] as num?)?.toInt(),
       );
+}
+
+/// 已导入的文件夹（相册分类）：整棵树只占 1 条持久授权，之后可重新扫描。
+class FolderRef {
+  const FolderRef({required this.uri, required this.name, required this.addedAt});
+  final String uri;
+  final String name;
+  final int addedAt;
+
+  /// 该文件夹下条目的 URI 前缀：`content://…/tree/<id>/document/<docId>`
+  String get documentPrefix => '$uri/document/';
+
+  Map<String, Object?> toJson() => {'uri': uri, 'name': name, 'addedAt': addedAt};
+  static FolderRef fromJson(Map<Object?, Object?> m) =>
+      FolderRef(uri: m['uri']! as String, name: (m['name'] as String?) ?? '文件夹', addedAt: (m['addedAt'] as num?)?.toInt() ?? 0);
+}
+
+/// 文件夹扫描结果。
+class FolderListing {
+  const FolderListing({required this.files, this.dirs = 0, this.truncated = false});
+  final List<PickedRef> files;
+  final int dirs;
+  final bool truncated;
+}
+
+/// 分享用的临时文件（已复制到 cache，可直接给其它 App 读）。
+class ShareFile {
+  const ShareFile({required this.path, required this.mime, required this.size, required this.compressed});
+  final String path;
+  final String mime;
+  final int size;
+
+  /// HEIC / 超过 10 MB 的被转成了 ≤ 4096px 的 JPEG
+  final bool compressed;
 }
 
 /// 只读图片头信息 + EXIF 时间，不解码像素。
@@ -186,6 +225,67 @@ class MediaChannel {
   Future<int> persistedCount() async {
     try {
       return await _ch.invokeMethod<int?>('persistedCount') ?? 0;
+    } on PlatformException catch (e) {
+      throw MediaChannelException.fromPlatform(e);
+    }
+  }
+
+  // ---------------------------------------------------------------- folder ----
+  /// 让用户选一个文件夹（相册分类）。取消返回 null。
+  Future<FolderRef?> pickFolder() async {
+    try {
+      final m = await _ch.invokeMethod<Map<Object?, Object?>?>('pickFolder');
+      if (m == null) return null;
+      return FolderRef(
+        uri: m['uri']! as String,
+        name: (m['name'] as String?) ?? '文件夹',
+        addedAt: DateTime.now().millisecondsSinceEpoch,
+      );
+    } on PlatformException catch (e) {
+      throw MediaChannelException.fromPlatform(e);
+    }
+  }
+
+  /// 递归列出文件夹下所有图片（含子目录）。
+  Future<FolderListing> listFolder(String treeUri) async {
+    try {
+      final m = await _ch.invokeMethod<Map<Object?, Object?>?>('listFolder', {'uri': treeUri});
+      if (m == null || m['error'] != null) {
+        throw MediaChannelException('list_failed', (m?['error'] as String?) ?? 'listing returned nothing');
+      }
+      final files = <PickedRef>[
+        for (final e in (m['files'] as List?) ?? const [])
+          PickedRef.fromMap(<Object?, Object?>{...(e as Map<Object?, Object?>), 'source': 'folder', 'persistable': true}),
+      ];
+      return FolderListing(files: files, dirs: (m['dirs'] as num?)?.toInt() ?? 0, truncated: m['truncated'] == true);
+    } on PlatformException catch (e) {
+      throw MediaChannelException.fromPlatform(e);
+    }
+  }
+
+  // ---------------------------------------------------------------- share ----
+  /// 把原图准备成可分享文件（复制到 cache；HEIC / >10 MB 转 JPEG）。
+  Future<ShareFile> prepareShare(String uri, String? name) async {
+    try {
+      final m = await _ch.invokeMethod<Map<Object?, Object?>?>('prepareShare', {'uri': uri, 'name': name});
+      if (m == null || m['error'] != null) {
+        throw MediaChannelException('share_prepare_failed', (m?['error'] as String?) ?? 'prepare returned nothing');
+      }
+      return ShareFile(
+        path: m['path']! as String,
+        mime: (m['mime'] as String?) ?? 'image/jpeg',
+        size: (m['size'] as num?)?.toInt() ?? 0,
+        compressed: m['compressed'] == true,
+      );
+    } on PlatformException catch (e) {
+      throw MediaChannelException.fromPlatform(e);
+    }
+  }
+
+  /// 弹出系统分享；[toWeChat] 时直奔微信（没装则退回系统分享面板）。
+  Future<void> shareImage(String path, String mime, {bool toWeChat = false}) async {
+    try {
+      await _ch.invokeMethod<bool?>('shareImage', {'path': path, 'mime': mime, 'target': toWeChat ? 'wechat' : 'chooser'});
     } on PlatformException catch (e) {
       throw MediaChannelException.fromPlatform(e);
     }

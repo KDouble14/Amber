@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FileProvider 只暴露 cache/amber-tmp/share/ 下的分享临时文件；别的私有目录一律不可见 -->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path name="share" path="amber-tmp/share/" />
+</paths>

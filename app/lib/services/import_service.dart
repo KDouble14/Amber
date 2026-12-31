@@ -114,7 +114,8 @@ class ImportService {
       mimeType: probe.mime ?? ref.mime,
       sizeBytes: probe.size ?? ref.size,
       thumbPath: thumb.path,
-      takenAt: probe.takenAtMs,
+      // 文件夹里的截图等没有 EXIF 的，用文件修改时间当拍摄时间
+      takenAt: probe.takenAtMs ?? ref.modifiedMs,
       importedAt: DateTime.now().millisecondsSinceEpoch,
       width: probe.width,
       height: probe.height,
