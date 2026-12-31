@@ -1,0 +1,33 @@
+{
+  "params_m": 102.1,
+  "samples": 22,
+  "max_length": 64,
+  "fp32": {
+    "size_mb": 409.6,
+    "cos_min": 1.0,
+    "cos_mean": 1.0,
+    "max_abs_diff": 2e-05,
+    "pairwise_cos_max_delta": 0.0
+  },
+  "fp16": {
+    "size_mb": 205.4,
+    "cos_min": 1.0,
+    "cos_mean": 1.0,
+    "max_abs_diff": 0.01851,
+    "pairwise_cos_max_delta": 0.0008
+  },
+  "int8": {
+    "size_mb": 104.0,
+    "cos_min": 0.96397,
+    "cos_mean": 0.98043,
+    "max_abs_diff": 2.46027,
+    "pairwise_cos_max_delta": 0.08539
+  },
+  "hybrid": {
+    "size_mb": 273.7,
+    "cos_min": 0.99515,
+    "cos_mean": 0.99743,
+    "max_abs_diff": 0.68798,
+    "pairwise_cos_max_delta": 0.02197
+  }
+}

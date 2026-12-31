@@ -42,18 +42,19 @@
 amber/
 ├─ app/                     Flutter 应用（Android）
 │  ├─ lib/
-│  │  ├─ core/              float16 向量编解码、余弦
+│  │  ├─ core/              float16 向量编解码、余弦、BERT WordPiece 分词器
 │  │  ├─ models/            MediaItem、搜索模型
 │  │  ├─ db/                SQLite schema + AmberDatabase（sqflite）
-│  │  ├─ services/          导入 / 索引流水线 / embedding 同步 / 搜索 / PC 客户端 / 设置
+│  │  ├─ services/          导入 / 索引流水线 / embedding 同步 / 搜索 / PC 客户端 / 设置 / 端上 ONNX 文字编码器
 │  │  ├─ providers/         Riverpod 状态层
 │  │  └─ ui/                图库 · 搜索 · 详情 · 设置 · 关于
 │  └─ android/app/src/main/kotlin/...
 │     └─ AmberMediaPlugin.kt   选择器、探测、EXIF、采样解码、SHA-256、URI 持久权限
+│        AmberOnnxPlugin.kt   ONNX Runtime 文字塔推理（离线语义，实验）
 ├─ server/                  FastAPI Chinese-CLIP 编码服务（Python 3.11–3.13）
-│  ├─ app.py  clip_service.py  config.py  download_model.py  start.ps1  README.md
+│  ├─ app.py  clip_service.py  config.py  download_model.py  export_text_encoder.py  start.ps1  README.md
 ├─ scripts/setup-windows-toolchain.ps1   一键装 Flutter / Android SDK / JDK / Python（Windows）
-└─ docs/plan.md  docs/m0-checklist.md
+└─ docs/plan.md  docs/m0-checklist.md  docs/semantic-threshold.md  docs/m4-offline-semantic.md
 ```
 
 ## 快速开始
@@ -98,6 +99,14 @@ cd server
 - 不在同一局域网：两端装 [Tailscale](https://tailscale.com)，手机填电脑的 Tailscale IP（`100.x.x.x`）
 - GPU：默认 `cuda` 可用时用 CUDA，否则 CPU。GTX 1650 等 Turing 卡在 PyTorch 2.16 + cu132 下可用；若装不上 CUDA 版，见 `server/README.md` 的 cu126 回退方案。
 
+### 4. 离线语义（实验，M4 spike）
+
+电脑关机时语义搜索也能用：把 Chinese-CLIP 的**文字塔**导成 ONNX 放到手机上算查询向量（图像向量仍是电脑开机时同步的）。
+
+1. 电脑：`cd server; .venv\Scripts\pip install onnx onnxscript onnxruntime; .venv\Scripts\python.exe export_text_encoder.py`（产物在 `app/assets/models/`，不进仓库）
+2. 手机：**设置 → 离线语义（实验）** → 选模型（默认「混合」274 MB，对齐 0.997）→ **从 PC 下载** → **加载模型** → **对齐 + 延迟测试** → 打开「语义搜索优先用端上模型」
+3. 之后搜索 Tab 的「语义」不再访问 PC。模拟器实测：加载 0.5 s、单条 16–22 ms、内存 +480 MB（fp16 版 +800 MB）。数据与决定见 [`docs/m4-offline-semantic.md`](docs/m4-offline-semantic.md)。
+
 ### 在模拟器上试（雷电 9 等）
 
 ```powershell
@@ -112,7 +121,7 @@ adb install -r app\build\app\outputs\flutter-apk\app-debug.apk   # 雷电开着 
 - **不要全量相册权限**：不声明 `READ_MEDIA_IMAGES`。只通过系统 Photo Picker / SAF 由用户逐批选中，拿到单条 `content://` URI 并 `takePersistableUriPermission`。
   - 系统对每个 App 的**持久授权上限 512 条，超出会静默淘汰最旧的**（AOSP `UriGrantsManagerService.MAX_PERSISTED_URI_GRANTS`）。设置页显示当前用量；要管理上千张请分批添加、并在琥珀里删掉不用的条目（会释放授权）。
   - Photo Picker 单次上限 100 张（Android 14 未放开，`MediaStore.PICK_IMAGES_MAX_LIMIT`）。
-- 离线优先；PC 不可达时语义搜索给出明确提示，本地搜索不受影响。
+- 离线优先；PC 不可达时语义搜索给出明确提示，本地搜索不受影响。装了端上模型（第 4 步）并打开「优先用端上模型」后，PC 关机也能语义搜索。
 - **YOLO 默认走 CPU（XNNPACK）**。`ultralytics_yolo` 的图片推理跑在 Android 平台主线程上，而 Flutter 3.50 的 Dart UI isolate 也合并到了主线程——GPU（OpenGL）delegate 一旦卡住（模拟器、部分机型的驱动），整个 App ANR 且无法被打断。640px 的 YOLO26n 在手机 CPU 上只要几十毫秒；设置里有「GPU 加速（实验）」开关。
 - v1 只做照片，不做视频。
 

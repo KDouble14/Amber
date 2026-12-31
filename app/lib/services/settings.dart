@@ -13,6 +13,8 @@ class Settings {
   static const keyComputeSha256 = 'import.sha256';
   static const keyOcrEnabled = 'index.ocr_enabled';
   static const keySemanticTopN = 'search.semantic_top_n';
+  static const keyOnnxSemantic = 'search.onnx_semantic';
+  static const keyOnnxModel = 'search.onnx_model';
   static const keyEmbedModel = 'embed.model';
   static const keyLastSyncAt = 'embed.last_sync_at';
   static const keyYoloModel = 'yolo.model';
@@ -65,6 +67,14 @@ class Settings {
   // ---- 搜索 ----
   int get semanticTopN => _p.getInt(keySemanticTopN) ?? 20;
   Future<void> setSemanticTopN(int v) => _p.setInt(keySemanticTopN, v);
+
+  // ---- 端上语义（M4 实验）：开着时查询向量在手机上算，PC 只负责算图像向量 ----
+  bool get onnxSemantic => _p.getBool(keyOnnxSemantic) ?? false;
+  Future<void> setOnnxSemantic(bool v) => _p.setBool(keyOnnxSemantic, v);
+
+  /// 偏好的端上模型文件名；fp16 205 MB（与 PC 对齐 ≥0.9999），int8 104 MB（cos ≈0.96，只做对照）。
+  String get onnxModel => _p.getString(keyOnnxModel) ?? 'text_encoder.fp16.onnx';
+  Future<void> setOnnxModel(String v) => _p.setString(keyOnnxModel, v);
 
   // ---- embedding 模型版本（必须和 PC /health 的 model 一致）----
   String? get embedModel => _p.getString(keyEmbedModel);

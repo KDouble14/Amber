@@ -61,4 +61,6 @@ dependencies {
     // google_mlkit_text_recognition 对中文等非拉丁脚本只声明了 compileOnly，
     // 宿主必须显式引入中文模型（随 APK 打包、离线可用、不依赖 Google Play 服务）
     implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
+    // 端上语义（M4）：Chinese-CLIP 文字塔 ONNX 推理；AAR 带 arm64-v8a / armeabi-v7a / x86_64
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
 }

@@ -81,6 +81,26 @@ powershell -ExecutionPolicy Bypass -File start.ps1 -DownloadModel -ModelSource m
 
 余弦相似度 = 点积。手机端只发缩略图和查询文字，不发原图。
 
+### `GET /model/files` / `GET /model/file/{name}`（离线语义，实验）
+
+- `GET /model/files` → `{"model":"...","files":[{"name":"text_encoder.fp16.onnx","size":205437652,"sha256":"...","clip_model":"..."}, ...]}`
+- `GET /model/file/{name}` → 文件本体（`application/octet-stream`），响应头 `X-Amber-SHA256`、`X-Amber-Clip-Model`
+- 名字白名单：`text_encoder.fp16.onnx`、`text_encoder.hybrid.onnx`、`text_encoder.int8.onnx`、`text_tokenizer.json`，都在 `app/assets/models/`
+- 手机端「设置 → 离线语义（实验）→ 从 PC 下载」用的就是这两个接口，下载后校验 sha256。没导出过模型时列表为空。
+
+## 4b. 导出手机端模型（离线语义，实验）
+
+把 Chinese-CLIP 的**文字塔**导成 ONNX 给手机算查询向量，电脑关机时也能语义搜索（见 [`docs/m4-offline-semantic.md`](../docs/m4-offline-semantic.md)）：
+
+```powershell
+cd server
+.venv\Scripts\pip install onnx onnxscript onnxruntime     # 导出/量化/对拍用，服务本身不需要
+.venv\Scripts\python.exe export_text_encoder.py           # 约 30 s；产物在 ..\app\assets\models\
+```
+
+产物：`text_encoder.fp16.onnx`（205 MB，精确）/ `text_encoder.hybrid.onnx`（274 MB，对齐 0.997，**默认**）/ `text_encoder.int8.onnx`（104 MB，对齐 0.96，仅对照）、
+`text_tokenizer.json`（给 Dart 分词器）、`export_report.json`（与 PyTorch 的对拍结果）。`.onnx` 不进仓库（超过 GitHub 单文件上限）。
+
 ## 5. 配置（`.env`）
 
 | 变量 | 默认 | 说明 |

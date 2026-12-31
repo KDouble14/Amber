@@ -43,3 +43,6 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    # 端上语义（M4）的 BERT 词表；模型 .onnx 不进 APK（205 MB），从 PC 下载
+    - assets/models/text_tokenizer.json

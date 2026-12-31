@@ -55,10 +55,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final cs = theme.colorScheme;
     final settingsAsync = ref.watch(settingsProvider);
     final counts = ref.watch(libraryCountsProvider).value;
     final pc = ref.watch(pcStatusProvider);
     final sync = ref.watch(embedSyncProvider);
+    final onnx = ref.watch(onnxProvider);
     final settings = settingsAsync.value;
 
     return Scaffold(
@@ -134,6 +136,104 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       style: TextButton.styleFrom(foregroundColor: theme.colorScheme.onSurfaceVariant, padding: EdgeInsets.zero),
                     ),
                   ),
+              ],
+            ),
+          ),
+
+          const SectionLabel('离线语义（实验）'),
+          SoftCard(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  '把 Chinese-CLIP 的文字编码器搬进手机：查询向量在本机算，电脑关机也能语义搜索'
+                  '（图像向量仍要先在电脑开机时同步一次）。模型由电脑导出、局域网下载，不进 APK。',
+                  style: theme.textTheme.bodySmall?.copyWith(height: 1.5),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    for (final m in const [
+                      ('text_encoder.fp16.onnx', 'fp16 · 205 MB · 精确'),
+                      ('text_encoder.hybrid.onnx', '混合 · 274 MB · 折中'),
+                      ('text_encoder.int8.onnx', 'int8 · 104 MB · 省内存'),
+                    ])
+                      ChoiceChip(
+                        label: Text(m.$2),
+                        selected: settings?.onnxModel == m.$1,
+                        onSelected: settings == null
+                            ? null
+                            : (_) async {
+                                await settings.setOnnxModel(m.$1);
+                                ref.invalidate(settingsProvider);
+                                await ref.read(onnxProvider.notifier).refresh();
+                              },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                _OnnxStatusView(state: onnx, hasPc: settings?.hasPcConfig ?? false, preferred: settings?.onnxModel ?? 'text_encoder.fp16.onnx'),
+                const SizedBox(height: 12),
+                if (onnx.busy)
+                  LinearProgressIndicator(value: onnx.progress > 0 ? onnx.progress : null)
+                else ...[
+                  if (onnx.localName != (settings?.onnxModel ?? 'text_encoder.fp16.onnx'))
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: PrimaryButton(
+                        label: '从 PC 下载 ${_onnxShortName(settings?.onnxModel)} 模型',
+                        icon: Icons.cloud_download_rounded,
+                        onPressed: (settings?.hasPcConfig ?? false) ? () => ref.read(onnxProvider.notifier).download() : null,
+                      ),
+                    ),
+                  if (onnx.localName != null)
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        if (!onnx.loaded)
+                          SoftButton(label: '加载模型', icon: Icons.play_arrow_rounded, onPressed: () => ref.read(onnxProvider.notifier).load())
+                        else ...[
+                          SoftButton(label: '卸载', icon: Icons.eject_rounded, onPressed: () => ref.read(onnxProvider.notifier).unload()),
+                          SoftButton(label: '对齐 + 延迟测试', icon: Icons.speed_rounded, onPressed: (settings?.hasPcConfig ?? false) ? () => ref.read(onnxProvider.notifier).diagnose() : null),
+                        ],
+                        SoftButton(label: '删除模型', icon: Icons.delete_outline_rounded, onPressed: () => ref.read(onnxProvider.notifier).delete()),
+                      ],
+                    ),
+                ],
+                if (onnx.error != null) ...[
+                  const SizedBox(height: 8),
+                  Text(onnx.error!, style: TextStyle(color: cs.error, fontSize: 12)),
+                ],
+                if (onnx.diag != null) ...[
+                  const SizedBox(height: 12),
+                  _DiagRow(label: '与 PC 向量对齐', value: '最低 ${onnx.diag!.cosMin.toStringAsFixed(4)} · 平均 ${onnx.diag!.cosMean.toStringAsFixed(4)}（${onnx.diag!.n} 条）'),
+                  _DiagRow(label: '单条查询耗时', value: '首次 ${onnx.diag!.firstMs} ms · 平均 ${onnx.diag!.avgMs} ms · 最大 ${onnx.diag!.maxMs} ms'),
+                ],
+                const SizedBox(height: 4),
+                SwitchListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 0),
+                  title: const Text('语义搜索优先用端上模型'),
+                  subtitle: Text(onnx.loaded
+                      ? '查询不再经过 PC；电脑关机也能搜（图像向量用上次同步的）'
+                      : onnx.localName == null
+                          ? '先下载并加载模型'
+                          : '模型已下载，点「加载模型」后可开启'),
+                  value: settings?.onnxSemantic ?? false,
+                  onChanged: settings == null
+                      ? null
+                      : (v) async {
+                          if (!onnx.loaded) {
+                            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('先加载模型，再开启端上语义')));
+                            return;
+                          }
+                          await settings.setOnnxSemantic(v);
+                          ref.invalidate(settingsProvider);
+                        },
+                ),
               ],
             ),
           ),
@@ -369,6 +469,90 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       final n = await ref.read(mediaChannelProvider).persistedCount();
       if (mounted) setState(() => _persistedCount = n);
     }
+  }
+}
+
+/// 设置页上三种上机模型的简称。
+String _onnxShortName(String? name) => switch (name) {
+  'text_encoder.int8.onnx' => 'int8',
+  'text_encoder.hybrid.onnx' => '混合',
+  _ => 'fp16',
+};
+
+class _OnnxStatusView extends StatelessWidget {
+  const _OnnxStatusView({required this.state, required this.hasPc, required this.preferred});
+  final OnnxState state;
+  final bool hasPc;
+  final String preferred;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final Color dot;
+    final String line;
+    final String? sub;
+    if (state.loaded) {
+      dot = pastelOf(context, Pastel.mint).color;
+      line = '已加载 · ${state.localName}';
+      sub = '加载耗时 ${state.loadMs} ms${state.meta == null ? '' : ' · ${(state.meta!.size / 1e6).toStringAsFixed(0)} MB'}${state.pssDeltaMb == null ? '' : ' · 内存 +${state.pssDeltaMb} MB'}';
+    } else if (state.localName != null) {
+      dot = pastelOf(context, Pastel.amber).color;
+      line = state.localName == preferred ? '已下载 · ${state.localName}' : '已下载 ${state.localName}（当前选的是 $preferred）';
+      sub = state.meta == null ? null : '${(state.meta!.size / 1e6).toStringAsFixed(0)} MB · 对应 ${state.meta!.clipModel ?? '?'}';
+    } else if (state.busy) {
+      dot = cs.onSurfaceVariant.withValues(alpha: 0.5);
+      line = '正在下载…';
+      sub = hasPc ? null : '需要先配置 PC 服务';
+    } else {
+      dot = cs.onSurfaceVariant.withValues(alpha: 0.5);
+      line = '未下载 $preferred';
+      sub = switch (preferred) {
+        'text_encoder.int8.onnx' => '104 MB，内存 +200 MB、16 ms/条，但与 PC 向量对齐仅 0.96（会扰动 0.04 量级的阈值）',
+        'text_encoder.hybrid.onnx' => '274 MB，注意力 int8 + FFN fp32，对齐 0.995；在电脑上运行 server/export_text_encoder.py 导出',
+        _ => '205 MB，与 PC 向量对齐 ≥ 0.9999，但 ORT 会转成 fp32 常驻内存（+800 MB）；在电脑上运行 server/export_text_encoder.py 导出',
+      };
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(padding: const EdgeInsets.only(top: 6), child: StatusDot(color: dot)),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(line, style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500)),
+              if (sub != null) ...[
+                const SizedBox(height: 3),
+                Text(sub, style: theme.textTheme.bodySmall),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _DiagRow extends StatelessWidget {
+  const _DiagRow({required this.label, required this.value});
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(width: 104, child: Text(label, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant))),
+          Expanded(child: Text(value, style: theme.textTheme.bodySmall?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]))),
+        ],
+      ),
+    );
   }
 }
 

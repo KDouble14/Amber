@@ -1,9 +1,11 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../core/vector_codec.dart';
 import '../db/database.dart';
 import '../models/media_item.dart';
 import '../models/search.dart';
@@ -12,6 +14,7 @@ import '../services/import_service.dart';
 import '../services/indexing_service.dart';
 import '../services/media_channel.dart';
 import '../services/ocr_service.dart';
+import '../services/onnx_text_encoder.dart';
 import '../services/pc_client.dart';
 import '../services/search_service.dart';
 import '../services/settings.dart';
@@ -93,10 +96,187 @@ final embeddingSyncServiceProvider = FutureProvider<EmbeddingSyncService>((ref) 
   return EmbeddingSyncService(db: db, settings: settings);
 });
 
+final onnxEncoderProvider = FutureProvider<OnnxTextEncoder>((ref) async {
+  final support = await ref.watch(appSupportDirProvider.future);
+  final enc = OnnxTextEncoder(Directory(p.join(support.path, 'models')));
+  await enc.init();
+  return enc;
+});
+
+/// 对齐测试用的固定句子：PC 向量 vs 端上向量的余弦（M4 验收项）。
+const kOnnxProbeTexts = [
+  '一张粉色的图片', '粉色头发', '一只猫', '去年夏天的海边', '生日蛋糕', 'app图标', '卡通', '截图里的文字',
+  'Hello World 2024', '一张截图', '红绿灯', '晚上十点的城市街头，霓虹灯招牌，下雨，行人打着伞',
+];
+
+class OnnxDiagnostics {
+  const OnnxDiagnostics({required this.n, required this.cosMin, required this.cosMean, required this.firstMs, required this.avgMs, required this.maxMs});
+  final int n;
+  final double cosMin;
+  final double cosMean;
+  final int firstMs; // 加载后第一次推理（含算子预热）
+  final int avgMs; // 之后 10 次单条查询
+  final int maxMs;
+}
+
+/// 端上文字编码器的状态：本地有没有模型、加载了没、下载进度、诊断结果。
+class OnnxState {
+  const OnnxState({this.localName, this.meta, this.loaded = false, this.loadMs = 0, this.pssDeltaMb, this.busy = false, this.progress = 0, this.error, this.diag});
+  final String? localName;
+  final OnnxMeta? meta;
+  final bool loaded;
+  final int loadMs;
+  final int? pssDeltaMb; // 加载后进程多占的内存
+  final bool busy;
+  final double progress;
+  final String? error;
+  final OnnxDiagnostics? diag;
+
+  OnnxState copyWith({String? localName, OnnxMeta? meta, bool? loaded, int? loadMs, int? pssDeltaMb, bool? busy, double? progress, String? error, OnnxDiagnostics? diag, bool clearError = false}) =>
+      OnnxState(
+        localName: localName ?? this.localName,
+        meta: meta ?? this.meta,
+        loaded: loaded ?? this.loaded,
+        loadMs: loadMs ?? this.loadMs,
+        pssDeltaMb: pssDeltaMb ?? this.pssDeltaMb,
+        busy: busy ?? this.busy,
+        progress: progress ?? this.progress,
+        error: clearError ? null : error ?? this.error,
+        diag: diag ?? this.diag,
+      );
+}
+
+class OnnxNotifier extends Notifier<OnnxState> {
+  @override
+  OnnxState build() {
+    Future.microtask(_bootstrap);
+    return const OnnxState();
+  }
+
+  Future<void> _bootstrap() async {
+    await refresh();
+    final s = await ref.read(settingsProvider.future);
+    if (s.onnxSemantic && state.localName != null) {
+      try {
+        await load();
+      } on Exception catch (e) {
+        state = state.copyWith(error: e.toString(), busy: false);
+      }
+    }
+  }
+
+  Future<void> refresh() async {
+    final enc = await ref.read(onnxEncoderProvider.future);
+    final s = await ref.read(settingsProvider.future);
+    final local = await enc.localModel(enc.isLoaded ? enc.loadedName : s.onnxModel);
+    state = OnnxState(
+      localName: local?.name,
+      meta: local?.meta,
+      loaded: enc.isLoaded,
+      loadMs: enc.loadMs,
+      pssDeltaMb: enc.pssDeltaKb == null ? null : (enc.pssDeltaKb! / 1024).round(),
+      diag: state.diag,
+    );
+  }
+
+  /// 从 PC 下载偏好的模型（先写 .part，sha256 对得上才落地）。
+  Future<void> download() async {
+    final enc = await ref.read(onnxEncoderProvider.future);
+    final settings = await ref.read(settingsProvider.future);
+    final client = ref.read(pcClientProvider);
+    if (client == null) {
+      state = state.copyWith(error: '请先在上面配置 PC 地址和 token（模型从 PC 导出的目录下载）', clearError: false);
+      return;
+    }
+    state = state.copyWith(busy: true, progress: 0, clearError: true);
+    try {
+      await enc.download(client, settings.onnxModel, onProgress: (r, t) => state = state.copyWith(progress: t > 0 ? r / t : 0));
+      await refresh();
+    } on Exception catch (e) {
+      state = state.copyWith(error: '下载失败：$e');
+    } finally {
+      state = state.copyWith(busy: false, progress: 0);
+    }
+  }
+
+  Future<void> load() async {
+    final enc = await ref.read(onnxEncoderProvider.future);
+    final settings = await ref.read(settingsProvider.future);
+    state = state.copyWith(busy: true, clearError: true);
+    try {
+      await enc.load(settings.onnxModel);
+      await refresh();
+    } on Exception catch (e) {
+      state = state.copyWith(error: '加载失败：$e');
+    } finally {
+      state = state.copyWith(busy: false);
+    }
+  }
+
+  Future<void> unload() async {
+    final enc = await ref.read(onnxEncoderProvider.future);
+    await enc.unload();
+    await refresh();
+  }
+
+  Future<void> delete() async {
+    final enc = await ref.read(onnxEncoderProvider.future);
+    final name = state.localName;
+    if (name != null) await enc.delete(name);
+    await refresh();
+  }
+
+  /// 对齐 + 延迟：PC 向量当参考，端上向量逐条算余弦；再计 10 次单条推理耗时。
+  Future<void> diagnose() async {
+    final enc = await ref.read(onnxEncoderProvider.future);
+    final client = ref.read(pcClientProvider);
+    if (client == null || !enc.isLoaded) {
+      state = state.copyWith(error: '需要先配置 PC 并加载模型');
+      return;
+    }
+    state = state.copyWith(busy: true, clearError: true);
+    try {
+      final pc = <Float32List>[];
+      for (final t in kOnnxProbeTexts) {
+        pc.add(l2Normalize(Float32List.fromList(await client.embedText(t))));
+      }
+      final sw = Stopwatch()..start();
+      final mine = await enc.embedAll(kOnnxProbeTexts);
+      final firstMs = sw.elapsedMilliseconds;
+      final cos = [for (var i = 0; i < pc.length; i++) cosine(pc[i], mine[i])];
+      final times = <int>[];
+      for (var i = 0; i < 10; i++) {
+        sw
+          ..reset()
+          ..start();
+        await enc.embedNormalized(kOnnxProbeTexts[i % kOnnxProbeTexts.length]);
+        times.add(sw.elapsedMilliseconds);
+      }
+      final avg = times.reduce((a, b) => a + b) / times.length;
+      state = state.copyWith(
+        diag: OnnxDiagnostics(
+          n: cos.length,
+          cosMin: cos.reduce((a, b) => a < b ? a : b),
+          cosMean: cos.reduce((a, b) => a + b) / cos.length,
+          firstMs: firstMs,
+          avgMs: avg.round(),
+          maxMs: times.reduce((a, b) => a > b ? a : b),
+        ),
+      );
+    } on Exception catch (e) {
+      state = state.copyWith(error: '诊断失败：$e');
+    } finally {
+      state = state.copyWith(busy: false);
+    }
+  }
+}
+
+final onnxProvider = NotifierProvider<OnnxNotifier, OnnxState>(OnnxNotifier.new);
+
 final searchServiceProvider = FutureProvider<SearchService>((ref) async {
   final db = await ref.watch(dbProvider.future);
   final settings = await ref.watch(settingsProvider.future);
-  return SearchService(db, settings);
+  return SearchService(db, settings, onnx: await ref.watch(onnxEncoderProvider.future));
 });
 
 /// 当前配置下的 PC 客户端；未配置时为 null。

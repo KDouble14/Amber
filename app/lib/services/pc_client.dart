@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show IOSink;
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
@@ -175,5 +176,50 @@ class PcClient {
     return vectors.map((v) => v.map((x) => (x as num).toDouble()).toList()).toList();
   }
 
+  /// GET /model/files —— PC 上已导出的端上文字编码器文件（M4 离线语义）。
+  Future<List<PcModelFile>> modelFiles() async {
+    final req = http.Request('GET', _uri('/model/files'))..headers.addAll(_headers);
+    final res = await _send(req);
+    final j = await _json(res);
+    final clipModel = j['clip_model'] as String?;
+    final files = (j['files'] as List?)?.cast<Map>() ?? const [];
+    return [
+      for (final f in files.cast<Map<String, dynamic>>())
+        PcModelFile(
+          name: f['name'] as String,
+          size: (f['size'] as num?)?.toInt() ?? 0,
+          sha256: f['sha256'] as String? ?? '',
+          clipModel: clipModel,
+        ),
+    ];
+  }
+
+  /// GET /model/file/{name} —— 边下边写进 [out]（调用方负责 close）；返回文件 sha256（来自响应头）。
+  Future<String> downloadModelFile(String name, IOSink out, {void Function(int received, int total)? onProgress}) async {
+    final req = http.Request('GET', _uri('/model/file/$name'))..headers.addAll({..._headers, 'Accept': 'application/octet-stream'});
+    final res = await _send(req);
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw PcException('http_${res.statusCode}', '下载失败：HTTP ${res.statusCode}', statusCode: res.statusCode);
+    }
+    final total = res.contentLength ?? 0;
+    var received = 0;
+    await for (final chunk in res.stream.timeout(timeout)) {
+      out.add(chunk);
+      received += chunk.length;
+      onProgress?.call(received, total);
+    }
+    await out.flush();
+    return res.headers['x-amber-sha256'] ?? '';
+  }
+
   void close() => _client.close();
+}
+
+/// PC 上导出好的端上文字编码器文件（server/export_text_encoder.py 的产物）。
+class PcModelFile {
+  const PcModelFile({required this.name, required this.size, required this.sha256, this.clipModel});
+  final String name;
+  final int size;
+  final String sha256;
+  final String? clipModel; // 导出时对应的 PC Chinese-CLIP 模型名；图像向量必须也是它算的
 }

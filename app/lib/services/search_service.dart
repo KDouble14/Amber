@@ -7,6 +7,7 @@ import '../db/database.dart';
 import '../models/media_item.dart';
 import '../models/search.dart';
 import 'label_aliases.dart';
+import 'onnx_text_encoder.dart';
 import 'pc_client.dart';
 import 'settings.dart';
 
@@ -20,10 +21,13 @@ class SearchException implements Exception {
 
 /// 本地搜索（标签 + OCR + 日期）与语义搜索（PC 算词向量，手机本地余弦排序）。
 class SearchService {
-  SearchService(this.db, this.settings, {this.snippetRadius = 18});
+  SearchService(this.db, this.settings, {this.onnx, this.snippetRadius = 18});
 
   final AmberDatabase db;
   final Settings settings;
+
+  /// 端上文字编码器（M4 实验）。设置里打开且模型已加载时，查询向量在手机上算，PC 只算图像向量。
+  final OnnxTextEncoder? onnx;
   final int snippetRadius;
 
   /// 中性词向量只与模型有关，按模型名缓存一次（判定规则见 [SemanticRank]）。
@@ -118,40 +122,60 @@ class SearchService {
     return '${start > 0 ? '…' : ''}$s${end < text.length ? '…' : ''}';
   }
 
-  /// 语义搜索：文字 → PC 编码 → 手机本地余弦 → Top N。
+  /// 语义搜索：文字 → 词向量（PC 或端上）→ 手机本地余弦 → Top N。
   ///
   /// PC 不可达抛 [PcException]；模型版本不一致抛 [SearchException]（需要重新同步）。
+  /// 设置里开了端上语义且模型已加载时，查询向量不经过 PC——电脑关机也能搜（图像向量仍是之前同步的）。
   Future<List<SearchHit>> semanticSearch(String raw) async {
     final text = raw.trim();
     if (text.isEmpty) return const [];
-    if (!settings.hasPcConfig) {
+    final onDevice = settings.onnxSemantic && onnx != null && onnx!.isLoaded;
+    if (!onDevice && !settings.hasPcConfig) {
       throw SearchException('语义搜索需要先在「设置」里配置 PC 地址和 token。', code: 'not_configured');
     }
-    final client = PcClient(settings.pcBaseUrl, settings.pcToken);
+    final client = onDevice ? null : PcClient(settings.pcBaseUrl, settings.pcToken);
     try {
-      final health = await client.health();
-      if (!health.ok) throw SearchException(health.notReadyMessage, code: health.hasError ? 'model_error' : 'model_loading');
-      final model = health.model;
-      final localModel = await db.embeddingModelInUse();
-      if (localModel != null && localModel != model) {
-        throw SearchException('PC 模型（$model）与本地向量（$localModel）不一致，请到设置里「重新同步 embedding」。', code: 'model_mismatch');
+      String? model;
+      if (onDevice) {
+        // 端上模型对应的 CLIP 就是 PC 那个；本地图像向量按它存的名字取
+        model = await db.embeddingModelInUse();
+        if (model == null) {
+          throw SearchException('本地还没有图像向量：请先在 PC 开机时打开琥珀做一次同步。', code: 'no_embeddings');
+        }
+      } else {
+        final health = await client!.health();
+        if (!health.ok) throw SearchException(health.notReadyMessage, code: health.hasError ? 'model_error' : 'model_loading');
+        model = health.model;
+        final localModel = await db.embeddingModelInUse();
+        if (localModel != null && localModel != model) {
+          throw SearchException('PC 模型（$model）与本地向量（$localModel）不一致，请到设置里「重新同步 embedding」。', code: 'model_mismatch');
+        }
       }
       final rows = await db.embeddingsForModel(model);
       if (rows.isEmpty) {
         throw SearchException('本地还没有图像向量：请先在 PC 开机时打开琥珀做一次同步。', code: 'no_embeddings');
       }
-      // 同一查询的各变体：原词 + 同义词，每个再套服务端模板；对每张图取最大校正分
+      // 同一查询的各变体：原词 + 同义词，每个再套模板；对每张图取最大校正分
       final queries = <Float32List>[];
       var dim = 0;
-      for (final term in QueryExpand.expand(text)) {
-        for (final v in await client.embedTextEnsemble(term)) {
-          if (dim == 0) dim = v.length;
-          if (v.length == dim) queries.add(l2Normalize(v));
+      if (onDevice) {
+        for (final term in QueryExpand.expand(text)) {
+          for (final v in await onnx!.embedTemplates(term)) {
+            if (dim == 0) dim = v.length;
+            if (v.length == dim) queries.add(v);
+          }
+        }
+      } else {
+        for (final term in QueryExpand.expand(text)) {
+          for (final v in await client!.embedTextEnsemble(term)) {
+            if (dim == 0) dim = v.length;
+            if (v.length == dim) queries.add(l2Normalize(v));
+          }
         }
       }
-      if (queries.isEmpty) throw SearchException('PC 返回的查询向量不可用。', code: 'protocol');
+      if (queries.isEmpty) throw SearchException(onDevice ? '端上编码器没有返回向量。' : 'PC 返回的查询向量不可用。', code: 'protocol');
       // 中性词向量：每张图对它们的平均相似度就是这张图的"基线"，扣掉后再判定相关性
-      final neutral = await _neutralFor(client, model, dim);
+      final neutral = onDevice ? onnx!.neutralVectors : await _neutralFor(client!, model, dim);
       final vectors = <(String, Float32List)>[];
       for (final r in rows) {
         final blob = r['vector'];
@@ -189,7 +213,7 @@ class SearchService {
       }
       rethrow;
     } finally {
-      client.close();
+      client?.close();
     }
   }
 }

@@ -191,6 +191,51 @@ async def embed_neutral(_: None = Depends(require_token)) -> dict[str, Any]:
     return {"model": settings.model_name, "dim": len(vectors[0]), "texts": NEUTRAL_PROMPTS, "vectors": vectors}
 
 
+# ------------------------------------------------- 端上文字编码器（M4 离线语义）----
+# 导出产物在 app/assets/models/（server/export_text_encoder.py），手机端按需下载；文件太大不进 git。
+ONNX_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app", "assets", "models"))
+ONNX_FILES = ("text_encoder.fp16.onnx", "text_encoder.hybrid.onnx", "text_encoder.int8.onnx", "text_tokenizer.json")
+
+
+def _onnx_file(name: str) -> str:
+    if name not in ONNX_FILES:
+        raise ApiError(404, "not_found", f"unknown model file: {name}")
+    path = os.path.join(ONNX_DIR, name)
+    if not os.path.isfile(path):
+        raise ApiError(404, "not_found", f"{name} not exported on this PC; run export_text_encoder.py")
+    return path
+
+
+def _sha256(path: str) -> str:
+    import hashlib
+
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+@app.get("/model/files")
+async def model_files(_: None = Depends(require_token)) -> dict[str, Any]:
+    """手机端用来决定要不要下载 / 已有文件是否过期（按 sha256）。"""
+    out = []
+    for name in ONNX_FILES:
+        p = os.path.join(ONNX_DIR, name)
+        if os.path.isfile(p):
+            out.append({"name": name, "size": os.path.getsize(p), "sha256": _sha256(p)})
+    return {"clip_model": get_settings().model_name, "files": out}
+
+
+@app.get("/model/file/{name}")
+async def model_file(name: str, _: None = Depends(require_token)):
+    from fastapi.responses import FileResponse
+
+    path = _onnx_file(name)
+    return FileResponse(path, media_type="application/octet-stream", filename=name,
+                        headers={"X-Amber-SHA256": _sha256(path), "X-Amber-Clip-Model": get_settings().model_name})
+
+
 async def run_blocking(fn, *args):
     """把同步推理丢到线程池，不阻塞事件循环。"""
     import asyncio
